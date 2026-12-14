@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { deduplicatedFetch } from "@/lib/api-client";
+
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
@@ -47,6 +49,8 @@ type StudentUser = {
 export default function TopicDetailPage() {
   const params = useParams<{ topicOrder: string }>();
   const router = useRouter();
+  const examRequestRef = useRef(false);
+  const feedbackRequestRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [topic, setTopic] = useState<TopicDetail | null>(null);
@@ -72,6 +76,7 @@ export default function TopicDetailPage() {
   const [showFeedback, setShowFeedback] = useState(false);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState("");
   const [selectedFeedback, setSelectedFeedback] = useState<Set<string>>(new Set());
   const answeredCount = examQuestions.filter((question) => selectedAnswers[question.id]).length;
   const isExamComplete = examQuestions.length > 0 && answeredCount === examQuestions.length;
@@ -90,7 +95,7 @@ export default function TopicDetailPage() {
       });
       setCanEnroll(canEnrollValue);
 
-      const topicRes = await fetch(
+      const topicRes = await deduplicatedFetch(
         `/api/topics/${params.topicOrder}?userId=${encodeURIComponent(studentId)}&status=${encodeURIComponent(studentStatus)}`
       );
 
@@ -116,7 +121,7 @@ export default function TopicDetailPage() {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser?.email) {
         try {
-          const roleRes = await fetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
+          const roleRes = await deduplicatedFetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
 
           if (!roleRes.ok) {
             router.push("/");
@@ -224,6 +229,7 @@ export default function TopicDetailPage() {
     setShowExam(true);
     setShowFeedback(false);
     setFeedbackSubmitted(false);
+    setFeedbackError("");
     setSelectedFeedback(new Set());
   };
 
@@ -293,7 +299,7 @@ export default function TopicDetailPage() {
   const isTrialMode = student?.status === "prueba";
 
   const handleSubmitExam = async () => {
-    if (!student || !topic) {
+    if (examRequestRef.current || !student || !topic) {
       return;
     }
 
@@ -307,6 +313,7 @@ export default function TopicDetailPage() {
       return;
     }
 
+    examRequestRef.current = true;
     setSubmitError("");
     setSubmitting(true);
 
@@ -355,30 +362,37 @@ export default function TopicDetailPage() {
     } catch {
       setSubmitError("Error de red al enviar el examen.");
     } finally {
+      examRequestRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleSubmitFeedback = async () => {
-    if (!student || selectedFeedback.size === 0) return;
+    if (feedbackRequestRef.current || !student || selectedFeedback.size === 0) return;
+    feedbackRequestRef.current = true;
     setSubmittingFeedback(true);
+    setFeedbackError("");
     try {
       const res = await fetch("/api/user-feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: student.id, options: Array.from(selectedFeedback) }),
       });
-      if (res.ok) {
-        setFeedbackSubmitted(true);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? "No se pudo guardar tu opinión. Inténtalo de nuevo.");
       }
-    } catch (e) {
-      console.error(e);
+      setFeedbackSubmitted(true);
+    } catch (error) {
+      setFeedbackError(error instanceof Error ? error.message : "No se pudo guardar tu opinión. Revisa tu conexión y vuelve a intentarlo.");
     } finally {
+      feedbackRequestRef.current = false;
       setSubmittingFeedback(false);
     }
   };
 
   const toggleFeedbackOption = (option: string) => {
+    setFeedbackError("");
     setSelectedFeedback((prev) => {
       const next = new Set(prev);
       if (next.has(option)) {
@@ -791,7 +805,9 @@ export default function TopicDetailPage() {
                         );
                       })}
                     </div>
+                    {feedbackError && <p role="alert" className="text-sm text-red-300">{feedbackError}</p>}
                     <button
+                      aria-busy={submittingFeedback}
                       onClick={handleSubmitFeedback}
                       disabled={submittingFeedback || selectedFeedback.size === 0}
                       className={`btn w-full py-3 mt-1 ${
@@ -800,10 +816,11 @@ export default function TopicDetailPage() {
                           : "bg-primary hover:bg-primary/90 text-white"
                       }`}
                     >
-                      {submittingFeedback ? "Enviando..." : `Enviar feedback${selectedFeedback.size > 0 ? ` (${selectedFeedback.size})` : ""}`}
+                      {submittingFeedback ? "Guardando tu opinión..." : `Enviar opinión${selectedFeedback.size > 0 ? ` (${selectedFeedback.size})` : ""}`}
                     </button>
                     <button
-                      onClick={() => { setShowFeedback(false); setSelectedFeedback(new Set()); }}
+                      disabled={submittingFeedback}
+                      onClick={() => { setShowFeedback(false); setSelectedFeedback(new Set()); setFeedbackError(""); }}
                       className="btn w-full bg-transparent border border-white/10 hover:bg-white/5 text-slate-400 py-2.5"
                     >
                       Volver atrás

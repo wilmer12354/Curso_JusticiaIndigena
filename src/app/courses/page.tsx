@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { deduplicatedFetch } from "@/lib/api-client";
+
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -63,6 +65,24 @@ export default function CoursesPage() {
   const [trialExamDone, setTrialExamDone] = useState(false);
   const [canEnroll, setCanEnroll] = useState(false);
 
+  const fetchTopics = useCallback(async (userId: string, status: string) => {
+    const topicsRes = await deduplicatedFetch(`/api/course-topics?userId=${encodeURIComponent(userId)}&status=${encodeURIComponent(status)}`);
+
+    if (topicsRes.ok) {
+      const topicsData = await topicsRes.json();
+      setPayments(topicsData.payments ?? []);
+      setTopics(topicsData.topics ?? []);
+      setCurrentTopic(topicsData.currentTopic ?? null);
+      setNextCuotaNeeded(topicsData.nextCuotaNeeded ?? null);
+      setPaymentMaxTopic(topicsData.paymentMaxTopic ?? 0);
+      setTrialMode(Boolean(topicsData.trialMode));
+      setTrialExamDone(Boolean(topicsData.trialExamDone));
+      setCanEnroll(Boolean(topicsData.canEnroll));
+    }
+
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
     const cached = getAuthCache();
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
@@ -81,7 +101,7 @@ export default function CoursesPage() {
         }
 
         try {
-          const res = await fetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
+          const res = await deduplicatedFetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
           if (!res.ok) { router.push("/"); return; }
 
           const data = await res.json();
@@ -141,34 +161,7 @@ export default function CoursesPage() {
     });
 
     return () => unsubscribe();
-  }, [router]);
-
-  async function fetchTopics(userId: string, status: string) {
-    const [topicsRes, paymentsRes] = await Promise.all([
-      fetch(`/api/course-topics?userId=${encodeURIComponent(userId)}&status=${encodeURIComponent(status)}`),
-      status === "activo"
-        ? fetch(`/api/payments?userId=${encodeURIComponent(userId)}`)
-        : Promise.resolve(null),
-    ]);
-
-    if (topicsRes.ok) {
-      const topicsData = await topicsRes.json();
-      setTopics(topicsData.topics ?? []);
-      setCurrentTopic(topicsData.currentTopic ?? null);
-      setNextCuotaNeeded(topicsData.nextCuotaNeeded ?? null);
-      setPaymentMaxTopic(topicsData.paymentMaxTopic ?? 0);
-      setTrialMode(Boolean(topicsData.trialMode));
-      setTrialExamDone(Boolean(topicsData.trialExamDone));
-      setCanEnroll(Boolean(topicsData.canEnroll));
-    }
-
-    if (paymentsRes) {
-      const paymentsData = await paymentsRes.json();
-      setPayments(paymentsData.payments ?? []);
-    }
-
-    setLoading(false);
-  }
+  }, [router, fetchTopics]);
 
   const handlePayRemaining = async () => {
     if (!user || !receiptFile) return;
@@ -192,7 +185,7 @@ export default function CoursesPage() {
         setPaymentMessage(data.message ?? "Solicitud enviada. El administrador revisará tu pago.");
         setReceiptFile(null);
         setShowPaymentMethods(false);
-        const pr = await fetch(`/api/payments?userId=${encodeURIComponent(user.id)}`);
+        const pr = await deduplicatedFetch(`/api/payments?userId=${encodeURIComponent(user.id)}`);
         if (pr.ok) {
           const pd = await pr.json();
           setPayments(pd.payments ?? []);
@@ -212,7 +205,7 @@ export default function CoursesPage() {
     if (!showPaymentMethods) setHasViewedPaymentMethods(true);
   };
 
-  const handleReceiptChange = (event: any) => {
+  const handleReceiptChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setReceiptError("");
     const file = event.target.files?.[0] ?? null;
     if (!file) {

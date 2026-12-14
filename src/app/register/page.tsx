@@ -1,5 +1,7 @@
 "use client";
 
+import { deduplicatedFetch } from "@/lib/api-client";
+
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signInWithPopup } from "firebase/auth";
@@ -58,7 +60,7 @@ export default function RegisterPage() {
       }
 
       try {
-        const res = await fetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
+        const res = await deduplicatedFetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
         if (!res.ok) {
           setAccessCheck("allowed");
           return;
@@ -175,7 +177,9 @@ export default function RegisterPage() {
       const user = result.user;
       if (!user.email) throw new Error("Tu cuenta de Google no tiene un correo disponible.");
 
-      const trialRes = await fetch(`/api/user-role?email=${encodeURIComponent(user.email!)}`);
+      const roleParams = new URLSearchParams({ email: user.email });
+      if (trialId) roleParams.set("trialId", trialId);
+      const trialRes = await deduplicatedFetch(`/api/user-role?${roleParams}`);
       if (!trialRes.ok) throw new Error("No se pudo verificar tu cuenta. Inténtalo de nuevo.");
       const trialData = await trialRes.json();
       if (trialData.role === "admin" || trialData.status === "activo") {
@@ -183,13 +187,7 @@ export default function RegisterPage() {
         router.replace(trialData.role === "admin" ? "/admin" : "/courses");
         return;
       }
-      let trialExamDone = Boolean(trialData.trialExamDone);
-      if (!trialExamDone && trialId) {
-        const sessionRes = await fetch(`/api/user-role?email=${encodeURIComponent(`${trialId}@prueba.local`)}`);
-        if (!sessionRes.ok) throw new Error("No se pudo verificar tu prueba. Inténtalo de nuevo.");
-        const sessionData = await sessionRes.json();
-        trialExamDone = sessionData.status === "prueba" && Boolean(sessionData.trialExamDone);
-      }
+      const trialExamDone = Boolean(trialData.trialExamDone || trialData.trialSessionDone);
       const trialIncomplete = !trialExamDone;
       if (trialIncomplete) {
         const { isConfirmed } = await Swal.fire({

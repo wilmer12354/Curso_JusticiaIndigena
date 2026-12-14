@@ -1,8 +1,11 @@
 "use client";
 
+import { deduplicatedFetch } from "@/lib/api-client";
+
 import { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 
@@ -54,7 +57,7 @@ export default function LandingPage() {
           return;
         }
         try {
-          const res = await fetch(`/api/user-role?email=${encodeURIComponent(user.email)}`);
+          const res = await deduplicatedFetch(`/api/user-role?email=${encodeURIComponent(user.email)}`);
           if (res.ok) {
             const data = await res.json();
             if (!data.exists) {
@@ -70,7 +73,7 @@ export default function LandingPage() {
           } else {
             setLoading(false);
           }
-        } catch (e) {
+        } catch {
           setLoading(false);
         }
       } else {
@@ -192,7 +195,11 @@ export default function LandingPage() {
           <div className="px-4 pb-10 pt-8 text-center sm:px-6 sm:pt-10">
             {/* Badge */}
             <div className="mx-auto flex max-w-3xl flex-col items-center gap-3 sm:flex-row sm:justify-center sm:gap-5">
-              <img
+              <Image
+                width={80}
+                height={80}
+                sizes="(min-width: 640px) 80px, 64px"
+                priority
                 src="/logo-cepabol.png"
                 alt="Logo CEPABOL"
                 className="h-16 w-16 shrink-0 rounded-full bg-white/10 p-1 object-contain backdrop-blur-sm sm:h-20 sm:w-20"
@@ -294,7 +301,7 @@ export default function LandingPage() {
                     </button>
                   );
                 }
-                const { href, icon: Icon, label, desc } = item as { href: string; icon: any; label: string; desc: string };
+                const { href, icon: Icon, label, desc } = item as { href: string; icon: typeof Globe; label: string; desc: string };
                 return (
                   <Link
                     key={href}
@@ -581,6 +588,8 @@ export default function LandingPage() {
               <div className="relative w-40 h-40 mx-auto mb-6 rounded-full p-1 bg-gradient-to-br from-orange-500 via-amber-400 to-transparent shadow-[0_0_40px_rgba(249,115,22,0.35)] group-hover:rotate-180 transition-transform duration-700">
                 <div className="w-full h-full rounded-full overflow-hidden bg-background p-[0.1px] group-hover:-rotate-180 transition-transform duration-700">
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src="/author1.jpg"
                     alt="Autor 1"
                     className="w-full h-full object-cover rounded-full bg-slate-800"
@@ -603,6 +612,8 @@ export default function LandingPage() {
               <div className="relative w-40 h-40 mx-auto mb-6 rounded-full p-1 bg-gradient-to-br from-orange-500 via-amber-400 to-transparent shadow-[0_0_40px_rgba(249,115,22,0.35)] group-hover:rotate-180 transition-transform duration-700">
                 <div className="w-full h-full rounded-full overflow-hidden bg-background p-[0.1px] group-hover:-rotate-180 transition-transform duration-700">
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src="/author2.jpg"
                     alt="Autora 2"
                     className="w-full h-full object-cover rounded-full bg-slate-800"
@@ -625,6 +636,8 @@ export default function LandingPage() {
               <div className="relative w-40 h-40 mx-auto mb-6 rounded-full p-1 bg-gradient-to-br from-orange-500 via-amber-400 to-transparent shadow-[0_0_40px_rgba(249,115,22,0.35)] group-hover:rotate-180 transition-transform duration-700">
                 <div className="w-full h-full rounded-full overflow-hidden bg-background p-[0.1px] group-hover:-rotate-180 transition-transform duration-700">
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src="/author3.jpg"
                     alt="Lic. Wilmer Rafael Apaza Mallea"
                     className="w-full h-full object-cover rounded-full bg-slate-800"

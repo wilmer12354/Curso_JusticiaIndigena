@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminAuth } from "./firebase-admin";
-import { db } from "./db";
+import { db, initDb } from "./db";
 
 export async function verifyAdminRequest(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -13,7 +13,7 @@ export async function verifyAdminRequest(req: NextRequest) {
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     const uid = decoded.uid;
-
+    await initDb();
     const result = await db.execute({
       sql: "SELECT role FROM users WHERE id = ?",
       args: [uid],

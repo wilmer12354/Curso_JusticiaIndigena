@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, ensureCourseTables, initDb, getPaymentMaxTopic, markTrialExamDone } from "@/lib/db";
+import { db, initDb } from "@/lib/db";
+
+import { paymentMaxTopicFromRows, unlockedTopicFromRows } from "@/lib/course-access";
 
 type RouteContext = {
   params: Promise<{ topicOrder: string }>;
@@ -7,45 +9,8 @@ type RouteContext = {
 
 const PASSING_SCORE = 67;
 
-async function getUnlockedUntil(userId: string, status: string | null, paymentMaxTopic: number) {
-  const progressResult = await db.execute({
-    sql: `
-      SELECT topic_order, score, attempts, passed, completed_at, blocked
-      FROM progress
-      WHERE user_id = ?
-    `,
-    args: [userId],
-  });
-
-  let unlockedUntil = 0;
-  if (status === "prueba") {
-    unlockedUntil = 1;
-  } else if (status === "activo" && paymentMaxTopic >= 1) {
-    unlockedUntil = 1;
-  }
-
-  for (const row of progressResult.rows) {
-    if (Number(row.passed) === 1) {
-      const nextTopic = Number(row.topic_order) + 1;
-      // Only unlock next topic if it's within the payment limit
-      if (nextTopic <= paymentMaxTopic) {
-        unlockedUntil = Math.max(unlockedUntil, nextTopic);
-      } else {
-        // They passed a topic but payment doesn't cover the next one;
-        // still credit this topic as the furthest unlocked
-        unlockedUntil = Math.max(unlockedUntil, Number(row.topic_order));
-      }
-    }
-  }
-
-  return { unlockedUntil, progressRows: progressResult.rows };
-}
-
 export async function GET(request: NextRequest, { params }: RouteContext) {
   try {
-    await initDb();
-    await ensureCourseTables();
-
     const { topicOrder } = await params;
     const topicOrderNumber = Number(topicOrder);
     const userId = request.nextUrl.searchParams.get("userId");
@@ -59,50 +24,22 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "Tema inválido" }, { status: 400 });
     }
 
-    const topicResult = await db.execute({
-      sql: `
-        SELECT topic_order, title, description, video_url
-        FROM topics
-        WHERE topic_order = ?
-        LIMIT 1
-      `,
-      args: [topicOrderNumber],
-    });
-
-    if (topicResult.rows.length === 0) {
-      return NextResponse.json({ error: "Tema no encontrado" }, { status: 404 });
-    }
-
-    const paymentMaxTopic = await getPaymentMaxTopic(userId);
-    const { unlockedUntil, progressRows } = await getUnlockedUntil(userId, status, paymentMaxTopic);
-
-    if (status === "prueba") {
-      if (topicOrderNumber > 1) {
-        return NextResponse.json(
-          { error: "Inscríbete para acceder a más temas", needsEnrollment: true },
-          { status: 403 }
-        );
-      }
-    } else if (status !== "activo") {
-      return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
-    } else {
-      if (topicOrderNumber > paymentMaxTopic) {
-        return NextResponse.json({ error: "Pago requerido", needsPayment: true, paymentMaxTopic }, { status: 403 });
-      }
-      if (topicOrderNumber > unlockedUntil) {
-        return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
-      }
-    }
-
-    const questionResult = await db.execute({
-      sql: `
-        SELECT id, question, answer1, answer2, answer3, answer4, correct_answer
-        FROM questions
-        WHERE topic_order = ?
-        ORDER BY id ASC
-      `,
-      args: [topicOrderNumber],
-    });
+    if (status !== "activo" && status !== "prueba") return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
+    if (status === "prueba" && topicOrderNumber > 1) return NextResponse.json({ error: "Inscríbete para acceder a más temas", needsEnrollment: true }, { status: 403 });
+    await initDb();
+    const queries = [
+      { sql: "SELECT topic_order, title, description, video_url FROM topics WHERE topic_order = ? LIMIT 1", args: [topicOrderNumber] as (string | number)[] },
+      { sql: "SELECT topic_order, score, attempts, passed, completed_at, blocked FROM progress WHERE user_id = ?", args: [userId] },
+      { sql: "SELECT id, question, answer1, answer2, answer3, answer4, correct_answer FROM questions WHERE topic_order = ? ORDER BY id ASC", args: [topicOrderNumber] },
+    ];
+    if (status === "activo") queries.push({ sql: "SELECT cuota, monto, status FROM payments WHERE user_id = ? AND status = 'aprobado'", args: [userId] });
+    const [topicResult, progressResult, questionResult, paymentsResult] = await db.batch(queries, "read");
+    if (!topicResult.rows.length) return NextResponse.json({ error: "Tema no encontrado" }, { status: 404 });
+    const paymentMaxTopic = paymentMaxTopicFromRows((paymentsResult?.rows ?? []));
+    const progressRows = progressResult.rows;
+    const unlockedUntil = unlockedTopicFromRows(status, paymentMaxTopic, progressRows);
+    if (status === "activo" && topicOrderNumber > paymentMaxTopic) return NextResponse.json({ error: "Pago requerido", needsPayment: true, paymentMaxTopic }, { status: 403 });
+    if (topicOrderNumber > unlockedUntil) return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
 
     const topic = topicResult.rows[0];
     const topicProgress = progressRows.find(
@@ -145,9 +82,6 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
 
 export async function POST(request: NextRequest, { params }: RouteContext) {
   try {
-    await initDb();
-    await ensureCourseTables();
-
     const { topicOrder } = await params;
     const topicOrderNumber = Number(topicOrder);
 
@@ -164,32 +98,23 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "userId es requerido" }, { status: 400 });
     }
 
-    const paymentMaxTopic = await getPaymentMaxTopic(userId);
-    const { unlockedUntil } = await getUnlockedUntil(userId, status, paymentMaxTopic);
-
-    if (status === "prueba") {
-      if (topicOrderNumber > 1) {
-        return NextResponse.json(
-          { error: "Inscríbete para acceder a más temas", needsEnrollment: true },
-          { status: 403 }
-        );
-      }
-    } else if (status !== "activo") {
-      return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
-    } else {
-      if (topicOrderNumber > paymentMaxTopic) {
-        return NextResponse.json({ error: "Pago requerido", needsPayment: true }, { status: 403 });
-      }
-      if (topicOrderNumber > unlockedUntil) {
-        return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
-      }
+    if (answers.length !== 6) return NextResponse.json({ error: "Debes enviar exactamente 6 respuestas por intento." }, { status: 400 });
+    if (status !== "activo" && status !== "prueba") return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
+    if (status === "prueba" && topicOrderNumber > 1) return NextResponse.json({ error: "Inscríbete para acceder a más temas", needsEnrollment: true }, { status: 403 });
+    await initDb();
+    const queries = [
+      { sql: "SELECT topic_order, passed, blocked, attempts FROM progress WHERE user_id = ?", args: [userId] as (string | number)[] },
+      { sql: "SELECT id, correct_answer FROM questions WHERE topic_order = ? ORDER BY id ASC", args: [topicOrderNumber] },
+    ];
+    if (status === "activo") queries.push({ sql: "SELECT cuota, monto, status FROM payments WHERE user_id = ? AND status = 'aprobado'", args: [userId] });
+    const [allProgress, questionResult, paymentsResult] = await db.batch(queries, "read");
+    if (status === "activo") {
+      const paymentMaxTopic = paymentMaxTopicFromRows((paymentsResult?.rows ?? []));
+      const unlockedUntil = unlockedTopicFromRows(status, paymentMaxTopic, allProgress.rows);
+      if (topicOrderNumber > paymentMaxTopic) return NextResponse.json({ error: "Pago requerido", needsPayment: true }, { status: 403 });
+      if (topicOrderNumber > unlockedUntil) return NextResponse.json({ error: "Tema bloqueado" }, { status: 403 });
     }
-
-    // Check if topic is blocked for this user (3 failed attempts)
-    const currentProgress = await db.execute({
-      sql: `SELECT blocked, attempts FROM progress WHERE user_id = ? AND topic_order = ?`,
-      args: [userId, topicOrderNumber],
-    });
+    const currentProgress = { rows: allProgress.rows.filter((row) => Number(row.topic_order) === topicOrderNumber) };
     const isBlocked = currentProgress.rows.length > 0 && Number(currentProgress.rows[0].blocked) === 1;
     if (isBlocked) {
       return NextResponse.json({
@@ -199,16 +124,6 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     }
 
     const currentAttempts = currentProgress.rows.length > 0 ? Number(currentProgress.rows[0].attempts) : 0;
-
-    const questionResult = await db.execute({
-      sql: `
-        SELECT id, correct_answer
-        FROM questions
-        WHERE topic_order = ?
-        ORDER BY id ASC
-      `,
-      args: [topicOrderNumber],
-    });
 
     const allTopicQuestions = questionResult.rows.map((row) => ({
       id: Number(row.id),
@@ -222,13 +137,6 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       );
     }
 
-    if (answers.length !== 6) {
-      return NextResponse.json(
-        { error: "Debes enviar exactamente 6 respuestas por intento." },
-        { status: 400 }
-      );
-    }
-
     const answersMap = new Map<number, number>();
     const validQuestionIds = new Set(allTopicQuestions.map((question) => question.id));
 
@@ -238,6 +146,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       if (
         Number.isInteger(questionId) &&
         validQuestionIds.has(questionId) &&
+        Number.isInteger(selectedAnswer) &&
         selectedAnswer >= 1 &&
         selectedAnswer <= 4
       ) {
@@ -272,7 +181,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     const newAttempts = currentAttempts + 1;
     const blocked = !passed && newAttempts >= 3 ? 1 : 0;
 
-    await db.execute({
+    const writes = [{
       sql: `
         INSERT INTO progress (user_id, topic_order, score, attempts, passed, completed_at, blocked)
         VALUES (?, ?, ?, 1, ?, ?, ?)
@@ -284,13 +193,14 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
           blocked = CASE WHEN excluded.blocked = 1 THEN 1 ELSE progress.blocked END
       `,
       args: [userId, topicOrderNumber, score, passed ? 1 : 0, completedAt, blocked],
-    });
+    }];
 
-    let trialCompleted = false;
-    if (status === "prueba" && topicOrderNumber === 1) {
-      await markTrialExamDone(userId);
-      trialCompleted = true;
+    const trialCompleted = status === "prueba" && topicOrderNumber === 1;
+    if (trialCompleted) {
+      writes.push({ sql: "UPDATE users SET trial_exam_done = 1 WHERE id = ?", args: [userId] });
     }
+    // Guardar la nota y la finalización de la prueba en una sola operación atómica.
+    await db.batch(writes, "write");
 
     return NextResponse.json({
       score,

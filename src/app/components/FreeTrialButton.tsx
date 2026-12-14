@@ -15,6 +15,7 @@ export function FreeTrialButton() {
     setLoading(true);
     setError("");
     try {
+      router.prefetch("/courses/1");
       await startFreeTrial();
       router.push("/courses/1");
     } catch (error) {
@@ -30,6 +31,8 @@ export function FreeTrialButton() {
         type="button"
         onClick={handleClick}
         disabled={loading}
+        onMouseEnter={() => router.prefetch("/courses/1")}
+        onFocus={() => router.prefetch("/courses/1")}
         className="inline-flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-400 px-7 py-4 text-lg font-extrabold text-white shadow-lg shadow-orange-500/30 ring-2 ring-orange-300/60 transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-orange-500/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300 disabled:translate-y-0 disabled:cursor-wait disabled:opacity-70 sm:w-auto"
       >
         {loading ? <Loader2 className="h-6 w-6 animate-spin" /> : <Sparkles className="h-6 w-6" />}

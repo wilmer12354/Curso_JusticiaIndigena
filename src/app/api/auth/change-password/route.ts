@@ -4,7 +4,6 @@ import { hashUserPassword } from "@/lib/password";
 
 export async function POST(req: NextRequest) {
   try {
-    await initDb();
     const { userId, newPassword } = await req.json();
 
     if (
@@ -26,6 +25,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await initDb();
     const existing = await db.execute({
       sql: "SELECT id, username FROM users WHERE id = ? AND username IS NOT NULL",
       args: [userId.trim()],

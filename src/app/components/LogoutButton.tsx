@@ -17,7 +17,7 @@ export function LogoutButton() {
       clearAuthCache();
       clearTrialSession();
       clearPasswordSession();
-      await auth.signOut();
+      if (auth.currentUser) await auth.signOut();
       router.push("/");
     } catch (error) {
       console.error("Logout Error:", error);

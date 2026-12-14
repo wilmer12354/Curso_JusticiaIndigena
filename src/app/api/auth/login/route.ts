@@ -4,7 +4,6 @@ import { verifyUserPassword } from "@/lib/password";
 
 export async function POST(req: NextRequest) {
   try {
-    await initDb();
     const { username, password } = await req.json();
 
     if (
@@ -19,6 +18,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await initDb();
     const result = await db.execute({
       sql: "SELECT id, name, username, password_hash, role, status, must_change_password FROM users WHERE LOWER(username) = LOWER(?)",
       args: [username.trim()],

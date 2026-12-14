@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, initDb, ensureCourseTables, getPaymentMaxTopic } from "@/lib/db";
+import { db } from "@/lib/db";
 import { verifyAdminRequest } from "@/lib/verify-admin";
 import { hashUserPassword } from "@/lib/password";
 import { PRICE_TOTAL } from "@/lib/pricing";
+import { CUOTA_MAX_TOPIC } from "@/lib/modulos";
 import { randomBytes } from "crypto";
+import { ADMIN_USERS_SQL, adminUsersFromRows } from "@/lib/admin-data";
 
 // GET all students (with status)
 export async function GET(req: NextRequest) {
@@ -11,28 +13,8 @@ export async function GET(req: NextRequest) {
     const unauthorized = await verifyAdminRequest(req);
     if (unauthorized) return unauthorized;
 
-    await initDb();
-    const result = await db.execute(
-      "SELECT * FROM users WHERE role = 'student' ORDER BY created_at DESC"
-    );
-
-    const users = result.rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      username: row.username ?? null,
-      image: row.image,
-      role: row.role,
-      status: row.status ?? "activo",
-      created_at: row.created_at,
-      phone: row.phone ?? "",
-      age: row.age,
-      job_title: row.job_title,
-      education_level: row.education_level,
-      address: row.address,
-      certificate_photo: row.certificate_photo,
-      trial_exam_done: row.trial_exam_done ?? 0,
-    }));
+    const result = await db.execute(ADMIN_USERS_SQL);
+    const users = adminUsersFromRows(result.rows);
 
     return NextResponse.json(users);
   } catch (e) {
@@ -50,7 +32,6 @@ export async function POST(req: NextRequest) {
     const unauthorized = await verifyAdminRequest(req);
     if (unauthorized) return unauthorized;
 
-    await initDb();
     const body = await req.json();
     const { id, name, email, image, role, status, username, password } = body;
 
@@ -102,46 +83,18 @@ export async function POST(req: NextRequest) {
       const finalEmail =
         typeof email === "string" && email.trim() ? email.trim() : null;
 
-      await db.execute({
+      const fullAccess = (role ?? "student") === "student" && finalStatus === "activo";
+      const statements = [{
         sql: `INSERT INTO users (id, name, email, image, role, status, username, password_hash, must_change_password)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-        args: [
-          newId,
-          name ?? null,
-          finalEmail,
-          image ?? null,
-          role ?? "student",
-          finalStatus,
-          usernameStr,
-          passwordHash,
-        ],
-      });
-
-      // Acceso inmediato: pago total aprobado
-      if ((role ?? "student") === "student" && finalStatus === "activo") {
-        await ensureCourseTables();
-        await db.execute({
-          sql: `INSERT INTO payments (user_id, cuota, monto, status) VALUES (?, 3, ?, 'aprobado')`,
-          args: [newId, PRICE_TOTAL],
-        });
-
-        const firstTopic = await db.execute({
-          sql: "SELECT topic_order FROM topics ORDER BY topic_order ASC LIMIT 1",
-        });
-        if (firstTopic.rows.length > 0) {
-          await db.execute({
-            sql: `INSERT OR IGNORE INTO progress (user_id, topic_order, score, attempts, passed, completed_at)
-                  VALUES (?, ?, 0, 0, 0, NULL)`,
-            args: [newId, firstTopic.rows[0].topic_order],
-          });
-        }
-
-        const paymentMax = await getPaymentMaxTopic(newId);
-        return NextResponse.json(
-          { success: true, id: newId, username: usernameStr, paymentMax },
-          { status: 201 }
-        );
+        args: [newId, name ?? null, finalEmail, image ?? null, role ?? "student", finalStatus, usernameStr, passwordHash],
+      }];
+      if (fullAccess) {
+        statements.push({ sql: "INSERT INTO payments (user_id, cuota, monto, status) VALUES (?, 3, ?, 'aprobado')", args: [newId, PRICE_TOTAL] });
+        statements.push({ sql: "INSERT OR IGNORE INTO progress (user_id, topic_order, score, attempts, passed, completed_at) SELECT ?, topic_order, 0, 0, 0, NULL FROM topics ORDER BY topic_order ASC LIMIT 1", args: [newId] });
       }
+      await db.batch(statements, "write");
+      if (fullAccess) return NextResponse.json({ success: true, id: newId, username: usernameStr, paymentMax: CUOTA_MAX_TOPIC[3] }, { status: 201 });
 
       return NextResponse.json(
         { success: true, id: newId, username: usernameStr },

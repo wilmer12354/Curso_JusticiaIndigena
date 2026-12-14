@@ -1,5 +1,7 @@
 "use client";
 
+import { deduplicatedFetch } from "@/lib/api-client";
+
 import { signInWithPopup } from "firebase/auth";
 import { auth, googleProvider } from "@/lib/firebase";
 import { useRouter } from "next/navigation";
@@ -28,6 +30,7 @@ export function AuthButtons({ layout = "default" }: { layout?: "default" | "grid
       setError(null);
 
       setLoadingTrial(true);
+      router.prefetch("/courses/1");
       await startFreeTrial();
       router.push("/courses/1");
     } catch (err: unknown) {
@@ -48,7 +51,7 @@ export function AuthButtons({ layout = "default" }: { layout?: "default" | "grid
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
 
-      const res = await fetch(
+      const res = await deduplicatedFetch(
         `/api/user-role?email=${encodeURIComponent(user.email!)}`
       );
 
@@ -254,6 +257,8 @@ export function AuthButtons({ layout = "default" }: { layout?: "default" | "grid
           setMobileMenuOpen(false);
         }}
         disabled={busy}
+        onMouseEnter={() => { if (action.id === "btn-try-free") router.prefetch("/courses/1"); }}
+        onFocus={() => { if (action.id === "btn-try-free") router.prefetch("/courses/1"); }}
         className={[
           "group relative overflow-hidden",
           layout === "header" ? "flex min-h-14 items-center justify-center gap-2" : "flex items-center justify-center gap-3",

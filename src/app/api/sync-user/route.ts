@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { db, initDb, ensureCourseTables } from "@/lib/db";
+import type { InStatement } from "@libsql/client";
+import { db, initDb } from "@/lib/db";
 import { adminAuth } from "@/lib/firebase-admin";
 import { saveRegistrationReceipt, deletePublicComprobanteIfExists, saveCertificatePhoto } from "@/lib/comprobantes";
 import { PRICE_TOTAL } from "@/lib/pricing";
@@ -92,7 +93,6 @@ export async function POST(request: Request) {
     }
 
     await initDb();
-    await ensureCourseTables();
     const adminEmails = (process.env.ADMIN_EMAIL ?? "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
     const isAdmin = adminEmails.includes(email.toLowerCase());
     const existing = await db.execute({ sql: "SELECT id, role, status FROM users WHERE id = ? OR lower(email) = lower(?)", args: [id, email] });
@@ -112,8 +112,14 @@ export async function POST(request: Request) {
       if (fileError) return NextResponse.json({ error: fileError }, { status: 400 });
     }
 
-    if (receiptFile) receiptUrl = await saveRegistrationReceipt(receiptFile, name || email, id);
-    if (certificatePhotoFile) photoUrl = await saveCertificatePhoto(certificatePhotoFile, name || email, id);
+    const uploaded = await Promise.allSettled([
+      receiptFile ? saveRegistrationReceipt(receiptFile, name || email, id) : Promise.resolve(null),
+      certificatePhotoFile ? saveCertificatePhoto(certificatePhotoFile, name || email, id) : Promise.resolve(null),
+    ]);
+    receiptUrl = uploaded[0].status === "fulfilled" ? uploaded[0].value : null;
+    photoUrl = uploaded[1].status === "fulfilled" ? uploaded[1].value : null;
+    const failedUpload = uploaded.find((upload) => upload.status === "rejected");
+    if (failedUpload?.status === "rejected") throw failedUpload.reason;
 
     const tx = await db.transaction("write");
     let previousReceipt: string | null = null;
@@ -121,7 +127,9 @@ export async function POST(request: Request) {
     let role = isAdmin ? "admin" : "student";
     let status = "pendiente";
     try {
-      const current = await tx.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [id] });
+      const reads: InStatement[] = [{ sql: "SELECT role, status, registration_receipt, certificate_photo FROM users WHERE id = ?", args: [id] }];
+      if (trialId && trialId !== id) reads.push({ sql: "SELECT trial_exam_done FROM users WHERE id = ? AND status = 'prueba'", args: [trialId] });
+      const [current, trial] = await tx.batch(reads);
       const row = current.rows[0];
       // Una aprobación simultánea nunca debe volver a dejar la cuenta pendiente.
       role = isAdmin ? "admin" : String(row?.role || "student");
@@ -129,7 +137,7 @@ export async function POST(request: Request) {
       if (status === "prueba") status = "pendiente";
       previousReceipt = row?.registration_receipt ? String(row.registration_receipt) : null;
       previousPhoto = row?.certificate_photo ? String(row.certificate_photo) : null;
-      await tx.execute({
+      const writes: InStatement[] = [{
         sql: `INSERT INTO users (id, name, email, image, role, status, phone, age, job_title, education_level, address, certificate_photo, registration_receipt)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(id) DO UPDATE SET name=excluded.name, email=excluded.email, image=excluded.image,
@@ -138,13 +146,12 @@ export async function POST(request: Request) {
           certificate_photo=COALESCE(excluded.certificate_photo, users.certificate_photo),
           registration_receipt=COALESCE(excluded.registration_receipt, users.registration_receipt)`,
         args: [id, name, email, identity.picture || "", role, status, phone, age, jobTitle, educationLevel, address, photoUrl, receiptUrl],
-      });
+      }];
 
       if (trialId && trialId !== id) {
-        const trial = await tx.execute({ sql: "SELECT trial_exam_done FROM users WHERE id = ? AND status = 'prueba'", args: [trialId] });
-        if (trial.rows.length) {
+        if (trial?.rows.length) {
           // Fusionar temas coincidentes en lugar de descartar el avance por una clave duplicada.
-          await tx.execute({
+          writes.push({
             sql: `INSERT INTO progress (user_id, topic_order, score, attempts, passed, completed_at, blocked)
               SELECT ?, topic_order, score, attempts, passed, completed_at, blocked FROM progress WHERE user_id = ?
               ON CONFLICT(user_id, topic_order) DO UPDATE SET
@@ -153,24 +160,27 @@ export async function POST(request: Request) {
               blocked=CASE WHEN MAX(progress.passed, excluded.passed)=1 THEN 0 ELSE MAX(progress.blocked, excluded.blocked) END`,
             args: [id, trialId],
           });
-          await tx.execute({ sql: "UPDATE users SET trial_exam_done = MAX(COALESCE(trial_exam_done,0), ?) WHERE id = ?", args: [Number(trial.rows[0].trial_exam_done || 0), id] });
-          await tx.execute({ sql: `INSERT INTO trial_feedback (user_id, options, created_at)
+          writes.push({ sql: "UPDATE users SET trial_exam_done = MAX(COALESCE(trial_exam_done,0), ?) WHERE id = ?", args: [Number(trial.rows[0].trial_exam_done || 0), id] });
+          writes.push({ sql: `INSERT INTO trial_feedback (user_id, options, created_at)
             SELECT ?, options, created_at FROM trial_feedback WHERE user_id = ?
             ON CONFLICT(user_id) DO NOTHING`, args: [id, trialId] });
-          await tx.execute({ sql: "DELETE FROM progress WHERE user_id = ?", args: [trialId] });
-          await tx.execute({ sql: "DELETE FROM trial_feedback WHERE user_id = ?", args: [trialId] });
-          await tx.execute({ sql: "DELETE FROM users WHERE id = ? AND status = 'prueba'", args: [trialId] });
+          writes.push({ sql: "DELETE FROM progress WHERE user_id = ?", args: [trialId] });
+          writes.push({ sql: "DELETE FROM trial_feedback WHERE user_id = ?", args: [trialId] });
+          writes.push({ sql: "DELETE FROM users WHERE id = ? AND status = 'prueba'", args: [trialId] });
         }
       }
 
       if (!isAdmin && status !== "activo") {
-        const payments = await tx.execute({ sql: "SELECT id, status FROM payments WHERE user_id = ? AND cuota = 1", args: [id] });
-        if (!payments.rows.length) {
-          await tx.execute({ sql: "INSERT INTO payments (user_id, cuota, monto, status, payment_receipt) VALUES (?, 1, ?, 'pendiente', ?)", args: [id, PRICE_TOTAL, receiptUrl] });
-        } else if (!payments.rows.some((payment) => payment.status === "aprobado")) {
-          await tx.execute({ sql: "UPDATE payments SET monto = ?, status = 'pendiente', payment_receipt = ?, created_at = CURRENT_TIMESTAMP WHERE user_id = ? AND cuota = 1", args: [PRICE_TOTAL, receiptUrl, id] });
-        }
+        writes.push({
+          sql: "UPDATE payments SET monto = ?, status = 'pendiente', payment_receipt = ?, created_at = CURRENT_TIMESTAMP WHERE user_id = ? AND cuota = 1 AND NOT EXISTS (SELECT 1 FROM payments WHERE user_id = ? AND cuota = 1 AND status = 'aprobado')",
+          args: [PRICE_TOTAL, receiptUrl, id, id],
+        });
+        writes.push({
+          sql: "INSERT INTO payments (user_id, cuota, monto, status, payment_receipt) SELECT ?, 1, ?, 'pendiente', ? WHERE NOT EXISTS (SELECT 1 FROM payments WHERE user_id = ? AND cuota = 1)",
+          args: [id, PRICE_TOTAL, receiptUrl, id],
+        });
       }
+      await tx.batch(writes);
       await tx.commit();
       committed = true;
     } catch (error) {
@@ -181,8 +191,10 @@ export async function POST(request: Request) {
     }
 
     // Eliminar archivos anteriores solamente después de guardar los nuevos datos.
-    if (receiptUrl && previousReceipt !== receiptUrl) await deletePublicComprobanteIfExists(previousReceipt);
-    if (photoUrl && previousPhoto !== photoUrl) await deletePublicComprobanteIfExists(previousPhoto);
+    await Promise.all([
+      receiptUrl && previousReceipt !== receiptUrl ? deletePublicComprobanteIfExists(previousReceipt) : Promise.resolve(),
+      photoUrl && previousPhoto !== photoUrl ? deletePublicComprobanteIfExists(previousPhoto) : Promise.resolve(),
+    ]);
     return NextResponse.json({ success: true, role, status });
   } catch (error) {
     if (!committed) {

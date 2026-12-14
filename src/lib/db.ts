@@ -1,5 +1,5 @@
 import { createClient } from "@libsql/client";
-import { CUOTA_MAX_TOPIC } from "./modulos";
+import { paymentMaxTopicFromRows } from "./course-access";
 import { PRICE_TOTAL } from "./pricing";
 
 const url = process.env.TURSO_DATABASE_URL;
@@ -14,151 +14,49 @@ export const db = createClient({
   authToken: authToken,
 });
 
-let usersInitialized = false;
-let courseTablesInitialized = false;
+// El marcador persistente evita repetir CREATE/PRAGMA/ALTER en cada arranque de servidor.
+const SCHEMA_VERSION = 20261214;
+let initialized = false;
 let initPromise: Promise<void> | null = null;
 
-export async function initDb() {
-  if (usersInitialized) return;
+export async function initDb(): Promise<void> {
+  if (initialized) return;
   if (initPromise) return initPromise;
-
   initPromise = (async () => {
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        email TEXT UNIQUE,
-        image TEXT,
-        role TEXT DEFAULT 'student',
-        status TEXT DEFAULT 'pendiente',
-        phone TEXT DEFAULT '',
-        age TEXT DEFAULT '',
-        job_title TEXT DEFAULT '',
-        education_level TEXT DEFAULT '',
-        address TEXT DEFAULT '',
-        certificate_photo TEXT DEFAULT '',
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      );
-    `);
-
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS payments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        user_id TEXT NOT NULL,
-        cuota INTEGER NOT NULL,
-        monto INTEGER NOT NULL DEFAULT 100,
-        status TEXT DEFAULT 'pendiente',
-        payment_receipt TEXT,
-        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-      );
-    `);
-
-    // Migrations for existing tables (safe - ignore if column already exists)
-    const migrations = [
-      "ALTER TABLE users ADD COLUMN status TEXT DEFAULT 'pendiente'",
-      "ALTER TABLE users ADD COLUMN phone TEXT DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN registration_receipt TEXT",
-      "ALTER TABLE users ADD COLUMN age TEXT DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN job_title TEXT DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN education_level TEXT DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN address TEXT DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN certificate_photo TEXT DEFAULT ''",
-      "ALTER TABLE payments ADD COLUMN payment_receipt TEXT",
-      "ALTER TABLE progress ADD COLUMN blocked INTEGER DEFAULT 0",
-      "ALTER TABLE users ADD COLUMN trial_exam_done INTEGER DEFAULT 0",
-    ];
-    for (const sql of migrations) {
-      try { await db.execute(sql); } catch { /* already applied */ }
+    let version = 0;
+    try {
+      const result = await db.execute("SELECT version FROM cepabol_schema_meta WHERE id = 1");
+      version = Number(result.rows[0]?.version ?? 0);
+    } catch (error) {
+      if (!(error instanceof Error) || !/no such table:.*cepabol_schema_meta/i.test(error.message)) throw error;
     }
-
-    usersInitialized = true;
-  })();
-
-  return initPromise;
-}
-
-/** Registra un solo pago pendiente por el curso completo. */
-export async function insertEnrollmentPendingPayments(
-  userId: string,
-  _months: 1 | 2 | 3
-): Promise<void> {
-  const exists = await db.execute({
-    sql: `SELECT id FROM payments WHERE user_id = ? AND cuota = ?`,
-    args: [userId, 1],
-  });
-  if (exists.rows.length > 0) return;
-  await db.execute({
-    sql: `INSERT INTO payments (user_id, cuota, monto, status) VALUES (?, ?, ?, 'pendiente')`,
-    args: [userId, 1, PRICE_TOTAL],
-  });
-}
-
-/**
- * Returns the maximum topic order a user can access based on approved payments.
- * Pago único actual o pago completo anterior de 300 Bs → acceso completo.
- * Pagos parciales del sistema anterior (100 Bs c/u) → acceso por cuotas.
- */
-export async function getPaymentMaxTopic(userId: string): Promise<number> {
-  const result = await db.execute({
-    sql: `SELECT cuota, monto FROM payments WHERE user_id = ? AND status = 'aprobado' ORDER BY cuota ASC`,
-    args: [userId],
-  });
-
-  // Conservar el acceso de quienes pagaron el precio completo anterior.
-  const hasFullPayment = result.rows.some((r) => Number(r.monto) === PRICE_TOTAL || Number(r.monto) === 300);
-  if (hasFullPayment) return CUOTA_MAX_TOPIC[3];
-
-  const approvedCuotas = new Set(result.rows.map((r) => Number(r.cuota)));
-
-  if (approvedCuotas.has(3) || approvedCuotas.size >= 3) return CUOTA_MAX_TOPIC[3];
-  if (approvedCuotas.has(2)) return CUOTA_MAX_TOPIC[2];
-  if (approvedCuotas.has(1)) return CUOTA_MAX_TOPIC[1];
-  return 0;
-}
-
-/** True if the user finished the free trial exam on topic 1. */
-export async function hasCompletedTrial(userId: string): Promise<boolean> {
-  await ensureCourseTables();
-
-  const userResult = await db.execute({
-    sql: `SELECT trial_exam_done FROM users WHERE id = ?`,
-    args: [userId],
-  });
-  if (userResult.rows.length > 0 && Number(userResult.rows[0].trial_exam_done) === 1) {
-    return true;
-  }
-
-  const progressResult = await db.execute({
-    sql: `SELECT attempts FROM progress WHERE user_id = ? AND topic_order = 1`,
-    args: [userId],
-  });
-  return progressResult.rows.length > 0 && Number(progressResult.rows[0].attempts) >= 1;
-}
-
-export async function markTrialExamDone(userId: string): Promise<void> {
-  await db.execute({
-    sql: `UPDATE users SET trial_exam_done = 1 WHERE id = ?`,
-    args: [userId],
-  });
-}
-
-export async function ensureCourseTables() {
-  if (courseTablesInitialized) {
-    return;
-  }
-
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS topics (
+    if (version >= SCHEMA_VERSION) {
+      initialized = true;
+      return;
+    }
+    await db.batch([
+      "CREATE TABLE IF NOT EXISTS cepabol_schema_meta (id INTEGER PRIMARY KEY, version INTEGER NOT NULL)",
+      `CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, image TEXT,
+        role TEXT DEFAULT 'student', status TEXT DEFAULT 'pendiente', phone TEXT DEFAULT '',
+        age TEXT DEFAULT '', job_title TEXT DEFAULT '', education_level TEXT DEFAULT '',
+        address TEXT DEFAULT '', certificate_photo TEXT DEFAULT '', registration_receipt TEXT,
+        trial_exam_done INTEGER DEFAULT 0, username TEXT, password_hash TEXT,
+        must_change_password INTEGER DEFAULT 0, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS payments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, cuota INTEGER NOT NULL,
+        monto INTEGER NOT NULL DEFAULT 100, status TEXT DEFAULT 'pendiente', payment_receipt TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `CREATE TABLE IF NOT EXISTS topics (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       topic_order INTEGER NOT NULL UNIQUE,
       title TEXT NOT NULL,
       description TEXT,
       video_url TEXT
-    );
-  `);
-
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS progress (
+    );`,
+      `CREATE TABLE IF NOT EXISTS progress (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id TEXT NOT NULL,
       topic_order INTEGER NOT NULL,
@@ -168,11 +66,8 @@ export async function ensureCourseTables() {
       completed_at TEXT,
       blocked INTEGER DEFAULT 0,
       UNIQUE(user_id, topic_order)
-    );
-  `);
-
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS questions (
+    );`,
+      `CREATE TABLE IF NOT EXISTS questions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       topic_order INTEGER NOT NULL,
       question TEXT NOT NULL,
@@ -181,16 +76,86 @@ export async function ensureCourseTables() {
       answer3 TEXT NOT NULL,
       answer4 TEXT NOT NULL,
       correct_answer INTEGER NOT NULL
-    );
-  `);
-
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS trial_feedback (
+    );`,
+      `CREATE TABLE IF NOT EXISTS trial_feedback (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id     TEXT NOT NULL UNIQUE,
       options     TEXT NOT NULL,
       created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-  `);
-  courseTablesInitialized = true;
+    );`
+    ], "write");
+    const tables = ["users", "payments", "progress"] as const;
+    const schemas = await db.batch(tables.map((table) => `PRAGMA table_info(${table})`), "read");
+    const columns = new Map(tables.map((table, index) => [table, new Set(schemas[index].rows.map((row) => String(row.name)))]));
+    const migrations: { table: typeof tables[number]; column: string; definition: string }[] = [
+      { table: "users", column: "status", definition: "TEXT DEFAULT 'pendiente'" },
+      { table: "users", column: "phone", definition: "TEXT DEFAULT ''" },
+      { table: "users", column: "registration_receipt", definition: "TEXT" },
+      { table: "users", column: "age", definition: "TEXT DEFAULT ''" },
+      { table: "users", column: "job_title", definition: "TEXT DEFAULT ''" },
+      { table: "users", column: "education_level", definition: "TEXT DEFAULT ''" },
+      { table: "users", column: "address", definition: "TEXT DEFAULT ''" },
+      { table: "users", column: "certificate_photo", definition: "TEXT DEFAULT ''" },
+      { table: "users", column: "trial_exam_done", definition: "INTEGER DEFAULT 0" },
+      { table: "users", column: "username", definition: "TEXT" },
+      { table: "users", column: "password_hash", definition: "TEXT" },
+      { table: "users", column: "must_change_password", definition: "INTEGER DEFAULT 0" },
+      { table: "users", column: "created_at", definition: "DATETIME" },
+      { table: "payments", column: "payment_receipt", definition: "TEXT" },
+      { table: "progress", column: "blocked", definition: "INTEGER DEFAULT 0" },
+    ];
+    const pending = migrations.filter(({ table, column }) => !columns.get(table)!.has(column));
+    if (pending.length) {
+      try {
+        await db.batch(pending.map(({ table, column, definition }) => `ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`), "write");
+      } catch (error) {
+        const latest = await db.batch(tables.map((table) => `PRAGMA table_info(${table})`), "read");
+        if (pending.some(({ table, column }) => !latest[tables.indexOf(table)].rows.some((row) => row.name === column))) throw error;
+      }
+    }
+    await db.batch([
+      "CREATE INDEX IF NOT EXISTS idx_payments_user_cuota ON payments(user_id, cuota, status, monto)",
+      "CREATE INDEX IF NOT EXISTS idx_payments_created ON payments(created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_users_role_created ON users(role, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(LOWER(email))",
+      "CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(LOWER(username))",
+      "CREATE INDEX IF NOT EXISTS idx_questions_topic ON questions(topic_order, id)",
+      "CREATE INDEX IF NOT EXISTS idx_progress_blocked ON progress(blocked, topic_order)",
+      { sql: "INSERT INTO cepabol_schema_meta (id, version) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET version = MAX(cepabol_schema_meta.version, excluded.version)", args: [SCHEMA_VERSION] },
+    ], "write");
+    initialized = true;
+  })().catch((error) => { initPromise = null; throw error; });
+  return initPromise;
+}
+
+// Un único inicializador compartido prepara el esquema y sus índices.
+export const ensureCourseTables = initDb;
+
+export async function insertEnrollmentPendingPayments(userId: string, months: 1 | 2 | 3): Promise<void> {
+  void months;
+  await db.execute({
+    sql: "INSERT INTO payments (user_id, cuota, monto, status) SELECT ?, 1, ?, 'pendiente' WHERE NOT EXISTS (SELECT 1 FROM payments WHERE user_id = ? AND cuota = 1)",
+    args: [userId, PRICE_TOTAL, userId],
+  });
+}
+
+export async function getPaymentMaxTopic(userId: string): Promise<number> {
+  const result = await db.execute({ sql: "SELECT cuota, monto, status FROM payments WHERE user_id = ? AND status = 'aprobado'", args: [userId] });
+  return paymentMaxTopicFromRows(result.rows);
+}
+
+export async function hasCompletedTrial(userId: string, knownTrialExamDone?: boolean): Promise<boolean> {
+  if (knownTrialExamDone) return true;
+  await initDb();
+  const result = await db.execute({
+    sql: knownTrialExamDone === false
+      ? "SELECT EXISTS(SELECT 1 FROM progress WHERE user_id = ? AND topic_order = 1 AND attempts > 0) AS done"
+      : "SELECT COALESCE((SELECT trial_exam_done FROM users WHERE id = ?),0) = 1 OR EXISTS(SELECT 1 FROM progress WHERE user_id = ? AND topic_order = 1 AND attempts > 0) AS done",
+    args: knownTrialExamDone === false ? [userId] : [userId, userId],
+  });
+  return Number(result.rows[0]?.done) === 1;
+}
+
+export async function markTrialExamDone(userId: string): Promise<void> {
+  await db.execute({ sql: "UPDATE users SET trial_exam_done = 1 WHERE id = ?", args: [userId] });
 }

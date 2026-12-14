@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, ensureCourseTables, initDb, getPaymentMaxTopic, hasCompletedTrial } from "@/lib/db";
+import { db, initDb } from "@/lib/db";
+import { paymentMaxTopicFromRows, unlockedTopicFromRows } from "@/lib/course-access";
 
 export async function GET(request: NextRequest) {
   try {
-    await initDb();
-    await ensureCourseTables();
 
     const userId = request.nextUrl.searchParams.get("userId");
     const status = request.nextUrl.searchParams.get("status");
@@ -13,45 +12,25 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "userId es requerido" }, { status: 400 });
     }
 
-    const topicsResult = await db.execute(`
-      SELECT topic_order, title, description, video_url
-      FROM topics
-      ORDER BY topic_order ASC
-    `);
-
-    const progressResult = await db.execute({
-      sql: `
-        SELECT topic_order, score, attempts, passed, completed_at, blocked
-        FROM progress
-        WHERE user_id = ?
-      `,
-      args: [userId],
-    });
-
-    const progressMap = new Map(
-      progressResult.rows.map((row) => [Number(row.topic_order), row])
-    );
-
-    const paymentMaxTopic = await getPaymentMaxTopic(userId);
+    await initDb();
     const isTrial = status === "prueba";
-    const trialExamDone = isTrial ? await hasCompletedTrial(userId) : false;
-
-    let unlockedUntil = 0;
-    if (isTrial) {
-      unlockedUntil = 1;
-    } else if (status === "activo" && paymentMaxTopic >= 1) {
-      unlockedUntil = 1;
-      for (const row of progressResult.rows) {
-        if (Number(row.passed) === 1) {
-          const nextTopic = Number(row.topic_order) + 1;
-          if (nextTopic <= paymentMaxTopic) {
-            unlockedUntil = Math.max(unlockedUntil, nextTopic);
-          } else {
-            unlockedUntil = Math.max(unlockedUntil, Number(row.topic_order));
-          }
-        }
-      }
-    }
+    const queries = [
+      { sql: "SELECT topic_order, title, description, video_url FROM topics ORDER BY topic_order ASC", args: [] as (string | number)[] },
+      { sql: "SELECT topic_order, score, attempts, passed, completed_at, blocked FROM progress WHERE user_id = ?", args: [userId] },
+      isTrial
+        ? { sql: "SELECT trial_exam_done FROM users WHERE id = ?", args: [userId] }
+        : { sql: "SELECT id, cuota, monto, status, created_at FROM payments WHERE user_id = ? ORDER BY cuota ASC", args: [userId] },
+    ];
+    const [topicsResult, progressResult, extraResult] = await db.batch(queries, "read");
+    const progressMap = new Map(progressResult.rows.map((row) => [Number(row.topic_order), row]));
+    const paymentRows = isTrial ? [] : extraResult.rows;
+    const paymentMaxTopic = paymentMaxTopicFromRows(paymentRows);
+    const trialExamDone = isTrial && (Number(extraResult.rows[0]?.trial_exam_done) === 1 || Number(progressMap.get(1)?.attempts) > 0);
+    const unlockedUntil = unlockedTopicFromRows(status, paymentMaxTopic, progressResult.rows);
+    const payments = paymentRows.map((row) => ({
+      id: Number(row.id), cuota: Number(row.cuota), monto: Number(row.monto),
+      status: String(row.status), createdAt: row.created_at ? String(row.created_at) : null,
+    }));
 
     const topics = topicsResult.rows.map((row, index) => {
       const topicOrder = Number(row.topic_order);
@@ -110,6 +89,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       topics,
       currentTopic,
+      payments,
       paymentMaxTopic: isTrial ? 0 : paymentMaxTopic,
       nextCuotaNeeded,
       trialMode: isTrial,

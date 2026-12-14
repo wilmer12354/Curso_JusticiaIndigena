@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {
   Shield,
   ArrowLeft,
@@ -220,7 +221,7 @@ export default function PoliticaPrivacidad() {
       <header className="sticky top-0 z-50 border-b border-white/[0.08] bg-[#08080c]/80 backdrop-blur-2xl">
         <div className="max-w-6xl mx-auto px-5 md:px-8 h-16 flex items-center justify-between">
 
-          <a
+          <Link
             href="/"
             className="group inline-flex items-center gap-2.5 text-slate-400 hover:text-white transition-all"
           >
@@ -231,7 +232,7 @@ export default function PoliticaPrivacidad() {
             <span className="text-sm font-medium">
               Volver al inicio
             </span>
-          </a>
+          </Link>
 
           <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500">
             <Lock className="w-3.5 h-3.5" />

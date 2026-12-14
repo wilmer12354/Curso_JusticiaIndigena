@@ -14,7 +14,7 @@ export async function startFreeTrial(): Promise<void> {
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? "No se pudo iniciar la prueba. Inténtalo de nuevo.");
 
-  await auth.signOut();
+  if (auth.currentUser) await auth.signOut();
   clearAuthCache();
   clearPasswordSession();
   setTrialSession({

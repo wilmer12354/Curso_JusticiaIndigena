@@ -1,5 +1,7 @@
 "use client";
 
+import { deduplicatedFetch } from "@/lib/api-client";
+
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
@@ -114,7 +116,7 @@ export default function AdminDashboard() {
         }
 
         try {
-          const res = await fetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
+          const res = await deduplicatedFetch(`/api/user-role?email=${encodeURIComponent(firebaseUser.email)}`);
           if (res.ok) {
             const data = await res.json();
             if (!data.exists || data.role !== "admin") {
@@ -139,7 +141,7 @@ export default function AdminDashboard() {
 
   const adminFetch = async (url: string, options?: RequestInit) => {
     const token = await auth.currentUser?.getIdToken();
-    return fetch(url, {
+    return deduplicatedFetch(url, {
       ...options,
       headers: {
         ...(options?.headers as Record<string, string> | undefined),
@@ -168,15 +170,33 @@ export default function AdminDashboard() {
     setPaymentsLoading(false);
   }, []);
 
+  const fetchOverview = useCallback(async () => {
+    setUsersLoading(true);
+    setPaymentsLoading(true);
+    try {
+      const response = await adminFetch("/api/admin/overview");
+      if (response.ok) {
+        const data = await response.json();
+        setUsers(data.users);
+        setPayments(data.payments);
+      }
+    } catch {
+      // Conservar el resumen anterior si la conexión falla.
+    } finally {
+      setUsersLoading(false);
+      setPaymentsLoading(false);
+    }
+  }, []);
+
   const handlePaymentAction = async (paymentId: number, status: "aprobado" | "rechazado") => {
     setProcessingPayment(paymentId);
     try {
-      await adminFetch(`/api/admin/payments/${paymentId}`, {
+      const response = await adminFetch(`/api/admin/payments/${paymentId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status }),
       });
-      fetchPayments();
+      if (response.ok) await fetchPayments();
     } finally {
       setProcessingPayment(null);
     }
@@ -195,12 +215,12 @@ export default function AdminDashboard() {
     const key = `${userId}-${topicOrder}`;
     setUnblocking(key);
     try {
-      await adminFetch("/api/admin/unblock-topic", {
+      const response = await adminFetch("/api/admin/unblock-topic", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, topicOrder }),
       });
-      fetchBlocked();
+      if (response.ok) await fetchBlocked();
     } finally {
       setUnblocking(null);
     }
@@ -208,19 +228,19 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     if (loading) return;
-    void Promise.all([fetchUsers(), fetchPayments()]);
-  }, [loading, fetchUsers, fetchPayments]);
+    const loadSection = async () => {
+      if (activeSection === "dashboard") await fetchOverview();
+      else if (["users", "pendientes", "noinscritos"].includes(activeSection)) await fetchUsers();
+      else if (activeSection === "pagos") await fetchPayments();
+      else if (activeSection === "bloqueados") await fetchBlocked();
+    };
+    void loadSection();
+  }, [loading, activeSection, fetchUsers, fetchPayments, fetchBlocked, fetchOverview]);
 
-  useEffect(() => {
-    if (loading) return;
-    if (activeSection === "users" || activeSection === "pendientes" || activeSection === "noinscritos") fetchUsers();
-    else if (activeSection === "pagos") fetchPayments();
-    else if (activeSection === "bloqueados") fetchBlocked();
-  }, [loading, activeSection, fetchUsers, fetchPayments, fetchBlocked]);
-
-  useEffect(() => {
+  const changeSection = (section: typeof activeSection) => {
     setNotifOpen(false);
-  }, [activeSection]);
+    setActiveSection(section);
+  };
 
   // Filtered users
   const filtered = users.filter(
@@ -296,8 +316,7 @@ export default function AdminDashboard() {
     setSaving(false);
     if (res.ok) {
       closeModal();
-      fetchUsers();
-      fetchPayments();
+      void fetchOverview();
     } else {
       const data = await res.json().catch(() => ({}));
       setError(data.error ?? "Error al crear usuario.");
@@ -332,22 +351,26 @@ export default function AdminDashboard() {
   const handleDelete = async () => {
     if (!selectedUser) return;
     setSaving(true);
-    await adminFetch(`/api/admin/users/${selectedUser.id}`, { method: "DELETE" });
+    const response = await adminFetch(`/api/admin/users/${selectedUser.id}`, { method: "DELETE" });
     setSaving(false);
-    closeModal();
-    fetchUsers();
+    if (response.ok) {
+      closeModal();
+      await fetchOverview();
+    } else {
+      setError("No se pudo eliminar el usuario. Inténtalo de nuevo.");
+    }
   };
 
   // Activate user handler
   const handleActivate = async (userId: string) => {
     setActivating(userId);
     try {
-      await adminFetch(`/api/admin/users/${userId}`, {
+      const response = await adminFetch(`/api/admin/users/${userId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: "activo" }),
       });
-      await Promise.all([fetchUsers(), fetchPayments()]);
+      if (response.ok) await fetchUsers();
     } finally {
       setActivating(null);
     }
@@ -418,7 +441,7 @@ export default function AdminDashboard() {
           ].map(({ id, label, Icon }) => (
             <button
               key={id}
-              onClick={() => setActiveSection(id as "dashboard" | "users" | "pendientes" | "pagos" | "bloqueados" | "noinscritos")}
+              onClick={() => changeSection(id as "dashboard" | "users" | "pendientes" | "pagos" | "bloqueados" | "noinscritos")}
               style={{
                 display: "flex", alignItems: "center", gap: 12, padding: "10px 14px",
                 borderRadius: 12, border: "none", cursor: "pointer", textAlign: "left", fontSize: 14, fontWeight: 500,
@@ -573,7 +596,7 @@ export default function AdminDashboard() {
                           type="button"
                           role="menuitem"
                           onClick={() => {
-                            setActiveSection("pendientes");
+                            changeSection("pendientes");
                             setNotifOpen(false);
                           }}
                           style={{
@@ -603,7 +626,7 @@ export default function AdminDashboard() {
                           type="button"
                           role="menuitem"
                           onClick={() => {
-                            setActiveSection("pagos");
+                            changeSection("pagos");
                             setNotifOpen(false);
                           }}
                           style={{
@@ -678,7 +701,7 @@ export default function AdminDashboard() {
                     <Clock size={18} color="#f59e0b" />
                     <span style={{ fontSize: 14, color: "#f59e0b", fontWeight: 600 }}>{pending.length} estudiante{pending.length > 1 ? "s" : ""} esperando activación</span>
                   </div>
-                  <button onClick={() => setActiveSection("pendientes")} style={{ padding: "6px 14px", borderRadius: 8, background: "rgba(245,158,11,0.15)", border: "1px solid rgba(245,158,11,0.3)", color: "#f59e0b", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Ver ahora</button>
+                  <button onClick={() => changeSection("pendientes")} style={{ padding: "6px 14px", borderRadius: 8, background: "rgba(245,158,11,0.15)", border: "1px solid rgba(245,158,11,0.3)", color: "#f59e0b", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Ver ahora</button>
                 </div>
               )}
               {pendingPayments.length > 0 && (
@@ -687,7 +710,7 @@ export default function AdminDashboard() {
                     <CreditCard size={18} color="#818cf8" />
                     <span style={{ fontSize: 14, color: "#a5b4fc", fontWeight: 600 }}>{pendingPayments.length} pago{pendingPayments.length > 1 ? "s" : ""} de cuota esperando revisión</span>
                   </div>
-                  <button onClick={() => setActiveSection("pagos")} style={{ padding: "6px 14px", borderRadius: 8, background: "rgba(99,102,241,0.2)", border: "1px solid rgba(99,102,241,0.35)", color: "#c7d2fe", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Ver ahora</button>
+                  <button onClick={() => changeSection("pagos")} style={{ padding: "6px 14px", borderRadius: 8, background: "rgba(99,102,241,0.2)", border: "1px solid rgba(99,102,241,0.35)", color: "#c7d2fe", fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Ver ahora</button>
                 </div>
               )}
             </div>

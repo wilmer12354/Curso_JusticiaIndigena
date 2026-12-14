@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, initDb, ensureCourseTables } from "@/lib/db";
+import { db } from "@/lib/db";
 import { verifyAdminRequest } from "@/lib/verify-admin";
 
 export async function GET(req: NextRequest) {
@@ -7,8 +7,6 @@ export async function GET(req: NextRequest) {
     const unauthorized = await verifyAdminRequest(req);
     if (unauthorized) return unauthorized;
 
-    await initDb();
-    await ensureCourseTables();
 
     const result = await db.execute(`
       SELECT

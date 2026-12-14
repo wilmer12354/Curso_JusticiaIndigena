@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
-import { db, initDb, getPaymentMaxTopic } from "@/lib/db";
-import { savePaymentReceipt } from "@/lib/comprobantes";
+import { db, initDb } from "@/lib/db";
+import { savePaymentReceipt, deletePublicComprobanteIfExists } from "@/lib/comprobantes";
 import { PRICE_TOTAL } from "@/lib/pricing";
+import { paymentMaxTopicFromRows } from "@/lib/course-access";
 
 // GET /api/payments?userId=...  → all payments for a user
 export async function GET(request: NextRequest) {
   try {
-    await initDb();
     const userId = request.nextUrl.searchParams.get("userId");
     if (!userId) {
       return NextResponse.json({ error: "userId es requerido" }, { status: 400 });
     }
 
+    await initDb();
     const result = await db.execute({
       sql: `SELECT id, cuota, monto, status, created_at FROM payments WHERE user_id = ? ORDER BY cuota ASC`,
       args: [userId],
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
       createdAt: r.created_at ? String(r.created_at) : null,
     }));
 
-    const maxTopic = await getPaymentMaxTopic(userId);
+    const maxTopic = paymentMaxTopicFromRows(result.rows);
 
     return NextResponse.json({ payments, maxTopic });
   } catch (e) {
@@ -38,7 +39,6 @@ export async function GET(request: NextRequest) {
 // Body: { userId, cuota?, monto? }  default cuota=1, monto=PRICE_TOTAL
 export async function POST(request: NextRequest) {
   try {
-    await initDb();
 
     const contentType = request.headers.get("content-type") || "";
     let userId = "";
@@ -69,28 +69,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Debes adjuntar el comprobante de pago." }, { status: 400 });
     }
 
-    const userResult = await db.execute({
-      sql: `SELECT name FROM users WHERE id = ? LIMIT 1`,
-      args: [userId],
-    });
-    const userName = userResult.rows.length > 0 ? String(userResult.rows[0].name || "Estudiante") : "Estudiante";
-
+    await initDb();
+    const [userResult, existing] = await db.batch([
+      { sql: "SELECT name FROM users WHERE id = ? LIMIT 1", args: [userId] },
+      { sql: "SELECT id, status, payment_receipt FROM payments WHERE user_id = ? AND cuota = ?", args: [userId, cuota] },
+    ], "read");
+    if (existing.rows.some((row) => row.status === "aprobado")) {
+      return NextResponse.json({ error: "Este pago ya fue aprobado." }, { status: 409 });
+    }
+    const userName = userResult.rows.length ? String(userResult.rows[0].name || "Estudiante") : "Estudiante";
     const receiptUrl = await savePaymentReceipt(receiptFile, userName, userId, cuota);
 
-    const existing = await db.execute({
-      sql: `SELECT id, status FROM payments WHERE user_id = ? AND cuota = ?`,
-      args: [userId, cuota],
-    });
-
     if (existing.rows.length > 0) {
-      const existingStatus = String(existing.rows[0].status);
-      if (existingStatus === "aprobado") {
-        return NextResponse.json({ error: "Este pago ya fue aprobado." }, { status: 409 });
-      }
-      await db.execute({
-        sql: `UPDATE payments SET status = 'pendiente', monto = ?, payment_receipt = ?, created_at = CURRENT_TIMESTAMP WHERE user_id = ? AND cuota = ?`,
+      const updated = await db.execute({
+        sql: `UPDATE payments SET status = 'pendiente', monto = ?, payment_receipt = ?, created_at = CURRENT_TIMESTAMP WHERE user_id = ? AND cuota = ? AND status != 'aprobado'`,
         args: [monto, receiptUrl, userId, cuota],
       });
+      if (!updated.rowsAffected) {
+        await deletePublicComprobanteIfExists(receiptUrl);
+        return NextResponse.json({ error: "Este pago ya fue aprobado." }, { status: 409 });
+      }
       return NextResponse.json({ success: true, message: "Solicitud de pago reenviada con el nuevo comprobante." });
     }
 

@@ -1,5 +1,4 @@
 import { put, del } from "@vercel/blob";
-import path from "path";
 
 const MAX_BYTES = 5.5 * 1024 * 1024;
 
@@ -78,7 +77,7 @@ export async function saveCertificatePhoto(
 ): Promise<string> {
   const mime = file.type;
   const ext = MIME_TO_EXT[mime];
-  if (!ext) {
+  if (!ext || !mime.startsWith("image/")) {
     throw new Error("INVALID_PHOTO_TYPE");
   }
   if (file.size > MAX_BYTES) {

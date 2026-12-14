@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
-import { ArrowLeft, BookOpen, CircleCheck, CircleHelp, GraduationCap, PlayCircle, XCircle, FileText, CreditCard, UserPlus, Download } from "lucide-react";
+import { ArrowLeft, BookOpen, CircleCheck, CircleHelp, GraduationCap, PlayCircle, XCircle, FileText, CreditCard, UserPlus, MessageCircle, Download } from "lucide-react";
 import { auth } from "@/lib/firebase";
 import { getTrialSession, getPasswordSession } from "@/lib/auth-cache";
 import { LogoutButton } from "@/app/components/LogoutButton";
@@ -237,7 +237,7 @@ export default function TopicDetailPage() {
   const paymentAmount = PRICE_TOTAL;
   const isNotifyEnabled = showQr && Boolean(receiptFile) && !paymentRequested;
 
-  const handleReceiptChange = (event: any) => {
+  const handleReceiptChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setReceiptError("");
     const file = event.target.files?.[0] ?? null;
     if (!file) {
@@ -512,11 +512,6 @@ export default function TopicDetailPage() {
             {topic.description || "En esta pagina solo se muestra el contenido correspondiente al tema seleccionado."}
           </p>
 
-          <Link href={`/courses/${topic.topicOrder}/docs`} className="inline-flex items-center gap-2 rounded-lg bg-primary/10 px-5 py-2.5 text-sm font-semibold text-primary hover:bg-primary/20 transition-colors border border-primary/20 btn-primary">
-            <FileText className="w-4 h-4" />
-            Ver Documentación
-          </Link>
-
           <div className="mt-6 grid gap-4 md:grid-cols-3">
             <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
               <p className="text-xs uppercase tracking-wider text-slate-500 mb-2">Intentos</p>
@@ -541,6 +536,11 @@ export default function TopicDetailPage() {
               <PlayCircle className="w-5 h-5 text-primary" />
               <h2 className="text-2xl font-bold">Contenido del tema</h2>
             </div>
+
+            <Link href={`/courses/${topic.topicOrder}/docs`} className="mb-5 inline-flex items-center gap-2 rounded-lg bg-primary/10 px-5 py-2.5 text-sm font-semibold text-primary hover:bg-primary/20 transition-colors border border-primary/20 btn-primary">
+              <FileText className="w-4 h-4" />
+              Ver Documentación
+            </Link>
 
             {topic.videoUrl ? (
               <div className="space-y-4">
@@ -722,8 +722,8 @@ export default function TopicDetailPage() {
 
       {/* Modal de Resultados */}
       {examResult && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-xl">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-900 p-6 shadow-xl max-h-[calc(100dvh-2rem)] overflow-y-auto">
             <div className="text-center">
             {showFeedback ? (
               <div className="text-center">
@@ -843,15 +843,29 @@ export default function TopicDetailPage() {
                   )}
                 </div>
 
+                {isTrialMode && canEnroll && (
+                  <h4 className="mb-4 text-xl font-bold text-white">¿Te gustó el curso?</h4>
+                )}
                 <div className="flex flex-col gap-3">
                   {isTrialMode && canEnroll && (
-                    <Link
-                      href="/register"
-                      className="btn w-full bg-green-600 hover:bg-green-500 text-white border-none py-3 inline-flex items-center justify-center gap-2"
-                    >
-                      <UserPlus className="w-4 h-4" />
-                      Continuar e inscribirme
-                    </Link>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <Link
+                        href="/register"
+                        className="btn w-full bg-green-600 hover:bg-green-500 text-white border-none py-3 inline-flex items-center justify-center gap-2"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        Inscribirse
+                      </Link>
+                      <a
+                        href="https://wa.me/59171539769"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn w-full border border-green-500/40 bg-green-500/10 hover:bg-green-500/20 text-green-300 py-3 inline-flex flex-col items-center justify-center gap-1"
+                      >
+                        <span className="inline-flex items-center gap-2"><MessageCircle className="w-4 h-4" /> WhatsApp</span>
+                        <span className="text-sm">71539769</span>
+                      </a>
+                    </div>
                   )}
                   {isTrialMode ? (
                     <>

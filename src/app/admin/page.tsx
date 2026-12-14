@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
+import { PRICE_TOTAL } from "@/lib/pricing";
 import { LayoutDashboard, Users, BookOpenCheck, Pencil, Trash2, Plus, X, Search, RefreshCw, Clock, CheckCircle2, UserCheck, CreditCard, ThumbsUp, ThumbsDown, BadgeCheck, XOctagon, FileImage, Bell, Banknote, Lock, Unlock, Phone, PhoneCall, MessageCircle } from "lucide-react";
 import { comprobantePublicUrl } from "@/lib/comprobante-public-url";
 import { LogoutButton } from "../components/LogoutButton";
@@ -484,7 +485,7 @@ export default function AdminDashboard() {
                 : activeSection === "pendientes"
                   ? "Activa la cuenta cuando corresponda."
                   : activeSection === "pagos"
-                    ? "Cada pago es por el curso completo (300 Bs). Revisa el comprobante y aprueba o rechaza."
+                    ? `Cada pago es por el curso completo (${PRICE_TOTAL} Bs). Revisa el comprobante y aprueba o rechaza.`
                     : activeSection === "bloqueados"
                       ? "Estudiantes que agotaron sus 3 intentos en un tema. Desbloquéalos para que puedan reintentar."
                       : activeSection === "noinscritos"
@@ -773,7 +774,7 @@ export default function AdminDashboard() {
                 lineHeight: 1.55,
               }}
             >
-              <strong style={{ color: "#e0e7ff" }}>Pago único:</strong> el estudiante paga 300 Bs por el curso completo. Revisa el comprobante y aprueba o rechaza.
+              <strong style={{ color: "#e0e7ff" }}>Pago único:</strong> el estudiante paga {PRICE_TOTAL} Bs por el curso completo. Revisa el comprobante y aprueba o rechaza.
             </div>
             <div style={{ display: "flex", gap: 12, marginBottom: 20, alignItems: "center" }}>
               <button onClick={fetchPayments} title="Recargar" style={{ padding: "10px 14px", borderRadius: 10, background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.1)", cursor: "pointer", color: "#94a3b8", display: "flex", alignItems: "center" }}>

@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
 }
 
 // POST /api/payments  → register a payment request
-// Body: { userId, cuota?, monto? }  default cuota=1, monto=PRICE_TOTAL (300)
+// Body: { userId, cuota?, monto? }  default cuota=1, monto=PRICE_TOTAL
 export async function POST(request: NextRequest) {
   try {
     await initDb();

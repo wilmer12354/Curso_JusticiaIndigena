@@ -1,23 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { onAuthStateChanged, signInWithPopup } from "firebase/auth";
 import { auth, googleProvider } from "@/lib/firebase";
 import Swal from "sweetalert2";
 import { Shield, User, CreditCard, CheckCircle, ArrowLeft, X, Upload, Download } from "lucide-react";
-import { getAuthCache, setAuthCache, getTrialSession, clearTrialSession, clearPasswordSession } from "@/lib/auth-cache";
+import { setAuthCache, getTrialSession, clearTrialSession, clearPasswordSession } from "@/lib/auth-cache";
 import { PRICE_TOTAL } from "@/lib/pricing";
+import { validateRegistration, validateRegistrationFiles } from "@/lib/registration";
+import { prepareRegistrationFile } from "@/lib/prepare-registration-file";
 import Image from "next/image";
 import Link from "next/link";
 
-const MAX_RECEIPT_BYTES = 5.5 * 1024 * 1024;
 const RECEIPT_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf";
 
 type PaymentMonths = 3;
 
 export default function RegisterPage() {
   const router = useRouter();
+  const submittingRef = useRef(false);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [age, setAge] = useState("");
@@ -38,6 +40,8 @@ export default function RegisterPage() {
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [receiptError, setReceiptError] = useState("");
+  const [preparingReceipt, setPreparingReceipt] = useState(false);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
 
   const [certificatePhotoFile, setCertificatePhotoFile] = useState<File | null>(null);
   const [certificatePhotoPreviewUrl, setCertificatePhotoPreviewUrl] = useState<string | null>(null);
@@ -46,23 +50,9 @@ export default function RegisterPage() {
   const [accessCheck, setAccessCheck] = useState<"loading" | "allowed">("loading");
 
   useEffect(() => {
-    const cached = getAuthCache();
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (submittingRef.current) return;
       if (!firebaseUser?.email) {
-        setAccessCheck("allowed");
-        return;
-      }
-
-      // Cache hit with same email
-      if (cached && cached.email === firebaseUser.email) {
-        if (cached.role === "admin") {
-          router.push("/admin");
-          return;
-        }
-        if (cached.status === "activo") {
-          router.push("/courses");
-          return;
-        }
         setAccessCheck("allowed");
         return;
       }
@@ -103,96 +93,77 @@ export default function RegisterPage() {
   useEffect(() => {
     return () => {
       if (receiptPreviewUrl) URL.revokeObjectURL(receiptPreviewUrl);
+    };
+  }, [receiptPreviewUrl]);
+
+  useEffect(() => {
+    return () => {
       if (certificatePhotoPreviewUrl) URL.revokeObjectURL(certificatePhotoPreviewUrl);
     };
-  }, [receiptPreviewUrl, certificatePhotoPreviewUrl]);
+  }, [certificatePhotoPreviewUrl]);
 
-  const onReceiptChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const onReceiptChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     setReceiptError("");
-    if (receiptPreviewUrl) {
-      URL.revokeObjectURL(receiptPreviewUrl);
-      setReceiptPreviewUrl(null);
-    }
-    if (!file) {
-      setReceiptFile(null);
-      return;
-    }
-    if (file.size > MAX_RECEIPT_BYTES) {
-      setReceiptFile(null);
-      setReceiptError("El archivo supera 5 MB. Elige una imagen más pequeña o comprime el PDF.");
-      e.target.value = "";
-      return;
-    }
-    const okMime =
-      file.type === "image/jpeg" ||
-      file.type === "image/png" ||
-      file.type === "image/webp" ||
-      file.type === "application/pdf";
-    if (!okMime) {
-      setReceiptFile(null);
-      setReceiptError("Formato no admitido. Usa JPG, PNG, WebP o PDF.");
-      e.target.value = "";
-      return;
-    }
-    setReceiptFile(file);
-    if (file.type.startsWith("image/")) {
-      setReceiptPreviewUrl(URL.createObjectURL(file));
+    setReceiptFile(null);
+    setReceiptPreviewUrl(null);
+    if (!file) return;
+    setPreparingReceipt(true);
+    try {
+      const prepared = await prepareRegistrationFile(file, "receipt");
+      setReceiptFile(prepared);
+      if (prepared.type.startsWith("image/")) setReceiptPreviewUrl(URL.createObjectURL(prepared));
+    } catch (error) {
+      setReceiptError(error instanceof Error ? error.message : "No se pudo preparar el comprobante.");
+      input.value = "";
+    } finally {
+      setPreparingReceipt(false);
     }
   };
 
-  const onCertificatePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const onCertificatePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     setCertificatePhotoError("");
-    if (certificatePhotoPreviewUrl) {
-      URL.revokeObjectURL(certificatePhotoPreviewUrl);
-      setCertificatePhotoPreviewUrl(null);
+    setCertificatePhotoFile(null);
+    setCertificatePhotoPreviewUrl(null);
+    if (!file) return;
+    setPreparingPhoto(true);
+    try {
+      const prepared = await prepareRegistrationFile(file, "photo");
+      setCertificatePhotoFile(prepared);
+      setCertificatePhotoPreviewUrl(URL.createObjectURL(prepared));
+    } catch (error) {
+      setCertificatePhotoError(error instanceof Error ? error.message : "No se pudo preparar tu foto.");
+      input.value = "";
+    } finally {
+      setPreparingPhoto(false);
     }
-    if (!file) {
-      setCertificatePhotoFile(null);
-      return;
-    }
-    if (file.size > MAX_RECEIPT_BYTES) {
-      setCertificatePhotoFile(null);
-      setCertificatePhotoError("El archivo supera 5 MB. Elige una foto más pequeña.");
-      e.target.value = "";
-      return;
-    }
-    const okMime =
-      file.type === "image/jpeg" ||
-      file.type === "image/png" ||
-      file.type === "image/webp";
-    if (!okMime) {
-      setCertificatePhotoFile(null);
-      setCertificatePhotoError("Formato no admitido. Usa JPG, PNG o WebP.");
-      e.target.value = "";
-      return;
-    }
-    setCertificatePhotoFile(file);
-    setCertificatePhotoPreviewUrl(URL.createObjectURL(file));
   };
 
   const validate = () => {
-    let valid = true;
-    if (!name.trim()) { setNameError("Por favor ingresa tu nombre completo."); valid = false; } else { setNameError(""); }
-    if (!phone.trim() || !/^\d{7,15}$/.test(phone.trim())) { setPhoneError("Ingresa un celular válido (7-15 dígitos)."); valid = false; } else { setPhoneError(""); }
-    if (!age.trim() || isNaN(Number(age))) { setAgeError("Ingresa una edad válida."); valid = false; } else { setAgeError(""); }
-    if (!jobTitle.trim()) { setJobTitleError("Ingresa tu cargo o autoridad."); valid = false; } else { setJobTitleError(""); }
-    if (!educationLevel.trim()) { setEducationLevelError("Ingresa tu nivel de estudio."); valid = false; } else { setEducationLevelError(""); }
-    if (!address.trim()) { setAddressError("Ingresa tu dirección."); valid = false; } else { setAddressError(""); }
-    return valid;
+    const errors = validateRegistration({ name, phone, age, jobTitle, educationLevel, address });
+    setNameError(errors.name ?? "");
+    setPhoneError(errors.phone ?? "");
+    setAgeError(errors.age ?? "");
+    setJobTitleError(errors.jobTitle ?? "");
+    setEducationLevelError(errors.educationLevel ?? "");
+    setAddressError(errors.address ?? "");
+    if (Object.keys(errors).length) {
+      const first = Object.keys(errors)[0];
+      const inputIds: Record<string, string> = { name: "reg-name", phone: "reg-phone", age: "reg-age", jobTitle: "reg-jobTitle", educationLevel: "reg-education", address: "reg-address" };
+      document.getElementById(inputIds[first])?.focus();
+      return false;
+    }
+    return true;
   };
 
   const handleGoogleSignUp = async () => {
-    if (!validate()) return;
-    if (!receiptFile) {
-      setError("Debes adjuntar el comprobante de pago antes de continuar.");
-      return;
-    }
-    if (!certificatePhotoFile) {
-      setError("Debes subir la foto para tu certificado.");
-      return;
-    }
+    if (submittingRef.current || preparingReceipt || preparingPhoto || !validate()) return;
+    const fileError = validateRegistrationFiles(receiptFile, certificatePhotoFile);
+    if (fileError) { setError(fileError); return; }
+    submittingRef.current = true;
     setError(null);
     setStep("loading");
 
@@ -202,10 +173,24 @@ export default function RegisterPage() {
     try {
       const result = await signInWithPopup(auth, googleProvider);
       const user = result.user;
+      if (!user.email) throw new Error("Tu cuenta de Google no tiene un correo disponible.");
 
       const trialRes = await fetch(`/api/user-role?email=${encodeURIComponent(user.email!)}`);
-      const trialData = await trialRes.json().catch(() => ({}));
-      const trialIncomplete = !trialData.trialExamDone;
+      if (!trialRes.ok) throw new Error("No se pudo verificar tu cuenta. Inténtalo de nuevo.");
+      const trialData = await trialRes.json();
+      if (trialData.role === "admin" || trialData.status === "activo") {
+        setAuthCache({ email: user.email, role: trialData.role, name: trialData.name || "", status: trialData.status });
+        router.replace(trialData.role === "admin" ? "/admin" : "/courses");
+        return;
+      }
+      let trialExamDone = Boolean(trialData.trialExamDone);
+      if (!trialExamDone && trialId) {
+        const sessionRes = await fetch(`/api/user-role?email=${encodeURIComponent(`${trialId}@prueba.local`)}`);
+        if (!sessionRes.ok) throw new Error("No se pudo verificar tu prueba. Inténtalo de nuevo.");
+        const sessionData = await sessionRes.json();
+        trialExamDone = sessionData.status === "prueba" && Boolean(sessionData.trialExamDone);
+      }
+      const trialIncomplete = !trialExamDone;
       if (trialIncomplete) {
         const { isConfirmed } = await Swal.fire({
           icon: "question",
@@ -236,12 +221,13 @@ export default function RegisterPage() {
       formData.append("educationLevel", educationLevel.trim());
       formData.append("address", address.trim());
       formData.append("enrollmentMonths", String(paymentMonths));
-      formData.append("receipt", receiptFile);
-      formData.append("certificatePhoto", certificatePhotoFile);
+      formData.append("receipt", receiptFile!);
+      formData.append("certificatePhoto", certificatePhotoFile!);
       if (trialId) formData.append("trialId", trialId);
 
       const res = await fetch("/api/sync-user", {
         method: "POST",
+        headers: { Authorization: `Bearer ${await user.getIdToken()}` },
         body: formData,
       });
 
@@ -252,28 +238,28 @@ export default function RegisterPage() {
         throw new Error(msg);
       }
 
+      const data = await res.json();
       clearTrialSession();
       clearPasswordSession();
-
-      // Verificar rol, actualizar caché y redirigir
-      const roleRes = await fetch(`/api/user-role?email=${encodeURIComponent(user.email!)}`);
-      if (roleRes.ok) {
-        const data = await roleRes.json();
-        setAuthCache({ email: user.email!, role: data.role ?? "student", name: (name || user.displayName) ?? "", status: data.status });
-        if (data.role === "admin") {
-          router.push("/admin");
-        } else {
-          router.push("/courses");
-        }
-      } else {
-        router.push("/courses");
+      setAuthCache({ email: user.email, role: data.role ?? "student", name: name.trim(), status: data.status });
+      if (data.role !== "admin" && data.status !== "activo") {
+        await Swal.fire({
+          icon: "success",
+          title: "¡Inscripción enviada!",
+          text: `Recibimos tus datos y comprobante. El administrador revisará tu pago de ${PRICE_TOTAL} Bs para habilitar el curso completo.`,
+          confirmButtonText: "Ver mi inscripción",
+          background: "#111827", color: "#fff", confirmButtonColor: "#2563eb",
+        });
       }
+      router.replace(data.role === "admin" ? "/admin" : "/courses");
     } catch (err: unknown) {
       setStep("form");
       const code = err && typeof err === "object" && "code" in err ? String((err as { code?: string }).code) : "";
       if (code === "auth/popup-closed-by-user") return;
       const message = err instanceof Error ? err.message : "Ocurrió un error al crear la cuenta. Inténtalo de nuevo.";
       setError(message);
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -302,7 +288,9 @@ export default function RegisterPage() {
             Volver
           </Link>
           <div className="register-logo">
-            <img
+            <Image
+              width={48}
+              height={48}
               src="/logo-cepabol.png"
               alt="Logo CEPABOL"
               className="w-12 h-12 object-contain rounded-full bg-white/10 p-1 backdrop-blur-sm"
@@ -312,11 +300,11 @@ export default function RegisterPage() {
         </div>
 
         {/* Card */}
-        <div className="register-card">
+        <form className="register-card" noValidate onSubmit={(event) => { event.preventDefault(); void handleGoogleSignUp(); }}>
           <div className="register-card-header">
             <h1 className="register-title">Inscribirme al curso</h1>
             <p className="register-subtitle">
-              Completaste la prueba del Tema 1. Ahora completa tus datos y realiza el pago único del curso completo ({PRICE_TOTAL} Bs).
+              Completa tus datos, adjunta tu foto y el comprobante del pago único del curso completo ({PRICE_TOTAL} Bs).
             </p>
           </div>
 
@@ -340,7 +328,7 @@ export default function RegisterPage() {
 
           {/* Error */}
           {error && (
-            <div className="register-error">
+            <div className="register-error" role="alert">
               <X className="w-4 h-4 flex-shrink-0" />
               <span>{error}</span>
             </div>
@@ -359,6 +347,9 @@ export default function RegisterPage() {
               </label>
               <input
                 id="reg-name"
+                  autoComplete="name"
+                  aria-invalid={Boolean(nameError)}
+                  aria-describedby={nameError ? "reg-name-error" : undefined}
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -366,7 +357,7 @@ export default function RegisterPage() {
                 className={`register-input ${nameError ? "input-error" : ""}`}
                 disabled={step === "loading"}
               />
-              {nameError && <p className="register-field-error">{nameError}</p>}
+              {nameError && <p id="reg-name-error" className="register-field-error">{nameError}</p>}
             </div>
 
             <div className="register-field">
@@ -377,6 +368,9 @@ export default function RegisterPage() {
                 <span className="register-phone-prefix">🇧🇴 +591</span>
                 <input
                   id="reg-phone"
+                  autoComplete="tel-national"
+                  aria-invalid={Boolean(phoneError)}
+                  aria-describedby={phoneError ? "reg-phone-error" : undefined}
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
@@ -386,7 +380,7 @@ export default function RegisterPage() {
                   maxLength={15}
                 />
               </div>
-              {phoneError && <p className="register-field-error">{phoneError}</p>}
+              {phoneError && <p id="reg-phone-error" className="register-field-error">{phoneError}</p>}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -396,6 +390,9 @@ export default function RegisterPage() {
                 </label>
                 <input
                   id="reg-age"
+                  autoComplete="off"
+                  aria-invalid={Boolean(ageError)}
+                  aria-describedby={ageError ? "reg-age-error" : undefined}
                   type="number"
                   value={age}
                   onChange={(e) => setAge(e.target.value)}
@@ -403,8 +400,10 @@ export default function RegisterPage() {
                   className={`register-input ${ageError ? "input-error" : ""}`}
                   disabled={step === "loading"}
                   min={1}
+                  max={120}
+                  step={1}
                 />
-                {ageError && <p className="register-field-error">{ageError}</p>}
+                {ageError && <p id="reg-age-error" className="register-field-error">{ageError}</p>}
               </div>
 
               <div className="register-field">
@@ -413,6 +412,9 @@ export default function RegisterPage() {
                 </label>
                 <input
                   id="reg-jobTitle"
+                  autoComplete="organization-title"
+                  aria-invalid={Boolean(jobTitleError)}
+                  aria-describedby={jobTitleError ? "reg-jobTitle-error" : undefined}
                   type="text"
                   value={jobTitle}
                   onChange={(e) => setJobTitle(e.target.value)}
@@ -420,7 +422,7 @@ export default function RegisterPage() {
                   className={`register-input ${jobTitleError ? "input-error" : ""}`}
                   disabled={step === "loading"}
                 />
-                {jobTitleError && <p className="register-field-error">{jobTitleError}</p>}
+                {jobTitleError && <p id="reg-jobTitle-error" className="register-field-error">{jobTitleError}</p>}
               </div>
             </div>
 
@@ -430,6 +432,9 @@ export default function RegisterPage() {
               </label>
               <input
                 id="reg-education"
+                  autoComplete="off"
+                  aria-invalid={Boolean(educationLevelError)}
+                  aria-describedby={educationLevelError ? "reg-education-error" : undefined}
                 type="text"
                 value={educationLevel}
                 onChange={(e) => setEducationLevel(e.target.value)}
@@ -437,7 +442,7 @@ export default function RegisterPage() {
                 className={`register-input ${educationLevelError ? "input-error" : ""}`}
                 disabled={step === "loading"}
               />
-              {educationLevelError && <p className="register-field-error">{educationLevelError}</p>}
+              {educationLevelError && <p id="reg-education-error" className="register-field-error">{educationLevelError}</p>}
             </div>
 
             <div className="register-field">
@@ -446,6 +451,9 @@ export default function RegisterPage() {
               </label>
               <input
                 id="reg-address"
+                  autoComplete="street-address"
+                  aria-invalid={Boolean(addressError)}
+                  aria-describedby={addressError ? "reg-address-error" : undefined}
                 type="text"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
@@ -453,7 +461,7 @@ export default function RegisterPage() {
                 className={`register-input ${addressError ? "input-error" : ""}`}
                 disabled={step === "loading"}
               />
-              {addressError && <p className="register-field-error">{addressError}</p>}
+              {addressError && <p id="reg-address-error" className="register-field-error">{addressError}</p>}
             </div>
 
             <div className="register-field">
@@ -461,7 +469,7 @@ export default function RegisterPage() {
                 Foto para tu Certificado *
               </label>
               <p className="text-xs text-slate-400 mb-3 leading-relaxed">
-                Esta foto aparecerá en tu certificado. Debe ser formal, preferiblemente con fondo claro y de frente (JPG, PNG o WebP, máx 5.5MB).
+                Esta foto aparecerá en tu certificado. Debe ser formal, preferiblemente con fondo claro y de frente (JPG, PNG o WebP, hasta 20 MB). La ajustamos automáticamente antes de enviarla.
               </p>
               <label className="register-receipt-label">
                 <Upload className="w-5 h-5 text-blue-500 flex-shrink-0" />
@@ -472,13 +480,14 @@ export default function RegisterPage() {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={onCertificatePhotoChange}
-                  disabled={step === "loading"}
+                  disabled={step === "loading" || preparingPhoto}
                   className="register-receipt-input"
                 />
               </label>
+              {preparingPhoto && <p role="status" className="mt-3 text-sm text-amber-200">Preparando tu foto, espera un momento...</p>}
               {certificatePhotoFile && (
                 <div className="mt-3 text-sm text-slate-300 flex flex-col gap-2">
-                  <span className="font-medium text-emerald-400">✓ Foto lista: {certificatePhotoFile.name}</span>
+                  <span className="font-medium text-emerald-400">✓ Foto lista: {certificatePhotoFile.name} ({(certificatePhotoFile.size / 1024 / 1024).toFixed(2)} MB)</span>
                   {certificatePhotoPreviewUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
@@ -532,7 +541,7 @@ export default function RegisterPage() {
                   </div>
                   <a
                     href="/qr_yala3.png"
-                    download={`qr-pago-cepabol-3-meses.png`}
+                    download={`qr-pago-cepabol-${PRICE_TOTAL}-bs.png`}
                     className="btn btn-secondary flex items-center gap-2 hover:bg-white/5 transition-all cursor-pointer"
                     style={{ padding: "8px 16px", fontSize: 13, borderRadius: 12 }}
                   >
@@ -586,6 +595,7 @@ export default function RegisterPage() {
               <span className="text-sm font-medium text-gray-700 dark:text-gray-300">¿Ya realizó el pago?</span>
               <button
                 type="button"
+                disabled={step === "loading"}
                 onClick={() => {
                   setHasPaid(true);
                   setReceiptError("");
@@ -593,7 +603,7 @@ export default function RegisterPage() {
                 className={`px-4 py-2 rounded-md text-sm font-bold transition-colors ${hasPaid ? "bg-green-600 text-white" : "bg-blue-600 text-white hover:bg-blue-700"
                   }`}
               >
-                {hasPaid ? "✓ Pago confirmado" : "Sí, ya pagué"}
+                {hasPaid ? "✓ Ya realicé el pago" : "Sí, ya pagué"}
               </button>
             </div>
 
@@ -601,25 +611,26 @@ export default function RegisterPage() {
               <div className="mb-4 space-y-3">
                 <div className="p-3 bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300 rounded-md text-sm font-medium border border-green-200 dark:border-green-800">
                   Adjunta el comprobante que respalde <strong className="text-green-900 dark:text-green-100">{totalBs} Bs</strong> (curso completo). Opcionalmente también puedes enviarlo por WhatsApp al{" "}
-                  <strong className="text-green-900 dark:text-green-100 font-bold">71539769</strong>.
+                  <a href="https://wa.me/59171539769" target="_blank" rel="noopener noreferrer" className="text-green-900 dark:text-green-100 font-bold underline">71539769</a>.
                 </div>
                 <label className="register-receipt-label">
                   <Upload className="w-5 h-5 text-amber-500 flex-shrink-0" />
                   <span className="register-receipt-label-text">
                     <span className="font-semibold text-slate-200">Comprobante de pago</span>
-                    <span className="text-xs text-slate-400 block mt-0.5">JPG, PNG, WebP o PDF · máx. 5.5 MB</span>
+                    <span className="text-xs text-slate-400 block mt-0.5">Fotos hasta 20 MB · PDF hasta 2.5 MB · Las fotos se ajustan automáticamente</span>
                   </span>
                   <input
                     type="file"
                     accept={RECEIPT_ACCEPT}
                     onChange={onReceiptChange}
-                    disabled={step === "loading"}
+                    disabled={step === "loading" || preparingReceipt}
                     className="register-receipt-input"
                   />
                 </label>
+                {preparingReceipt && <p role="status" className="text-sm text-amber-200">Preparando el comprobante, espera un momento...</p>}
                 {receiptFile && (
                   <div className="text-sm text-slate-300 flex flex-col gap-2">
-                    <span className="font-medium text-emerald-400">✓ Archivo listo: {receiptFile.name}</span>
+                    <span className="font-medium text-emerald-400">✓ Archivo listo: {receiptFile.name} ({(receiptFile.size / 1024 / 1024).toFixed(2)} MB)</span>
                     {receiptPreviewUrl && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -640,10 +651,13 @@ export default function RegisterPage() {
               </div>
             )}
 
+            {!certificatePhotoFile && (
+              <p className="mb-3 text-sm text-amber-200">Recuerda adjuntar tu foto para el certificado antes de continuar.</p>
+            )}
             <button
               id="btn-google-signup"
-              onClick={handleGoogleSignUp}
-              disabled={step === "loading" || !hasPaid || !receiptFile}
+              type="submit"
+              disabled={step === "loading" || preparingReceipt || preparingPhoto || !hasPaid || !receiptFile}
               className="register-google-btn"
               style={!hasPaid || !receiptFile ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
             >
@@ -677,7 +691,7 @@ export default function RegisterPage() {
               )}
             </button>
           </section>
-        </div>
+        </form>
       </div>
     </main>
   );

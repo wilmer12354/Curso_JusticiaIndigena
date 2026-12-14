@@ -95,7 +95,7 @@ export async function insertEnrollmentPendingPayments(
 
 /**
  * Returns the maximum topic order a user can access based on approved payments.
- * Pago de 300 Bs (nuevo sistema) → acceso completo.
+ * Pago único actual o pago completo anterior de 300 Bs → acceso completo.
  * Pagos parciales del sistema anterior (100 Bs c/u) → acceso por cuotas.
  */
 export async function getPaymentMaxTopic(userId: string): Promise<number> {
@@ -104,7 +104,8 @@ export async function getPaymentMaxTopic(userId: string): Promise<number> {
     args: [userId],
   });
 
-  const hasFullPayment = result.rows.some((r) => Number(r.monto) === PRICE_TOTAL);
+  // Conservar el acceso de quienes pagaron el precio completo anterior.
+  const hasFullPayment = result.rows.some((r) => Number(r.monto) === PRICE_TOTAL || Number(r.monto) === 300);
   if (hasFullPayment) return CUOTA_MAX_TOPIC[3];
 
   const approvedCuotas = new Set(result.rows.map((r) => Number(r.cuota)));
@@ -165,6 +166,7 @@ export async function ensureCourseTables() {
       attempts INTEGER DEFAULT 0,
       passed INTEGER DEFAULT 0,
       completed_at TEXT,
+      blocked INTEGER DEFAULT 0,
       UNIQUE(user_id, topic_order)
     );
   `);

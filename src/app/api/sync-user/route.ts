@@ -1,11 +1,9 @@
 import { NextResponse } from "next/server";
-import { db, initDb, insertEnrollmentPendingPayments } from "@/lib/db";
-import {
-  saveRegistrationReceipt,
-  deletePublicComprobanteIfExists,
-  saveCertificatePhoto,
-} from "@/lib/comprobantes";
+import { db, initDb, ensureCourseTables } from "@/lib/db";
+import { adminAuth } from "@/lib/firebase-admin";
+import { saveRegistrationReceipt, deletePublicComprobanteIfExists, saveCertificatePhoto } from "@/lib/comprobantes";
 import { PRICE_TOTAL } from "@/lib/pricing";
+import { validateRegistration, validateRegistrationFiles } from "@/lib/registration";
 
 type ParsedBody = {
   id: string;
@@ -68,247 +66,129 @@ async function parseRequest(request: Request): Promise<ParsedBody> {
 }
 
 export async function POST(request: Request) {
+  const token = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+  if (!token) return NextResponse.json({ error: "Inicia sesión con Google para inscribirte." }, { status: 401 });
+
+  let identity;
   try {
-    await initDb();
+    identity = await adminAuth.verifyIdToken(token);
+  } catch {
+    return NextResponse.json({ error: "Tu sesión no es válida. Vuelve a iniciar sesión con Google." }, { status: 401 });
+  }
+  if (!identity.email || !identity.email_verified) {
+    return NextResponse.json({ error: "Debes usar una cuenta con correo verificado." }, { status: 403 });
+  }
 
+  let receiptUrl: string | null = null;
+  let photoUrl: string | null = null;
+  let committed = false;
+  try {
     const parsed = await parseRequest(request);
-
-    const { id, name, email, image, phone, age, jobTitle, educationLevel, address, enrollmentMonths, receiptFile, certificatePhotoFile, trialId } = parsed;
-
-    if (!id || !email) {
-      return NextResponse.json({ error: "Missing user data" }, { status: 400 });
+    const { name, phone, age, jobTitle, educationLevel, address, enrollmentMonths, receiptFile, certificatePhotoFile, trialId } = parsed;
+    const id = identity.uid;
+    const email = identity.email;
+    if (parsed.id !== id || parsed.email.toLowerCase() !== email.toLowerCase()) {
+      return NextResponse.json({ error: "Los datos de la cuenta no coinciden con tu sesión de Google." }, { status: 403 });
     }
 
-    const adminEmails = (process.env.ADMIN_EMAIL ?? "").split(",").map((e) => e.trim());
-    const isAdmin = adminEmails.includes(email);
+    await initDb();
+    await ensureCourseTables();
+    const adminEmails = (process.env.ADMIN_EMAIL ?? "").split(",").map((value) => value.trim().toLowerCase()).filter(Boolean);
+    const isAdmin = adminEmails.includes(email.toLowerCase());
+    const existing = await db.execute({ sql: "SELECT id, role, status FROM users WHERE id = ? OR lower(email) = lower(?)", args: [id, email] });
+    if (existing.rows.length > 1 || existing.rows.some((row) => row.id !== id)) {
+      return NextResponse.json({ error: "Este correo ya tiene otra cuenta. Contacta al 71539769 para vincularla." }, { status: 409 });
+    }
+    if (existing.rows.some((row) => row.role === "admin" || row.status === "activo")) {
+      return NextResponse.json({ success: true, role: existing.rows[0].role, status: existing.rows[0].status, alreadyRegistered: true });
+    }
+
 
     if (!isAdmin) {
-      if (enrollmentMonths !== 3) {
-        return NextResponse.json(
-          { error: `El curso completo cuesta ${PRICE_TOTAL} Bs (pago único).` },
-          { status: 400 }
-        );
-      }
-      if (!receiptFile) {
-        return NextResponse.json(
-          { error: "Debes adjuntar el comprobante de pago (archivo)." },
-          { status: 400 }
-        );
-      }
+      const fieldErrors = validateRegistration({ name, phone, age, jobTitle, educationLevel, address });
+      if (Object.keys(fieldErrors).length) return NextResponse.json({ error: Object.values(fieldErrors)[0], fieldErrors }, { status: 400 });
+      if (enrollmentMonths !== 3) return NextResponse.json({ error: `El curso completo cuesta ${PRICE_TOTAL} Bs (pago único).` }, { status: 400 });
+      const fileError = validateRegistrationFiles(receiptFile, certificatePhotoFile);
+      if (fileError) return NextResponse.json({ error: fileError }, { status: 400 });
     }
 
-    let registrationReceiptPath: string | null = null;
-    if (receiptFile) {
-      try {
-        registrationReceiptPath = await saveRegistrationReceipt(
-          receiptFile,
-          name || email.split("@")[0] || "Estudiante",
-          id
-        );
-      } catch (e) {
-        const code = e instanceof Error ? e.message : "";
-        if (code === "INVALID_RECEIPT_TYPE") {
-          return NextResponse.json(
-            { error: "Comprobante no válido. Usa JPG, PNG, WebP o PDF." },
-            { status: 400 }
-          );
-        }
-        if (code === "RECEIPT_TOO_LARGE") {
-          return NextResponse.json(
-            { error: "El archivo supera 5.5 MB." },
-            { status: 413 }
-          );
-        }
-        throw e;
-      }
-    }
+    if (receiptFile) receiptUrl = await saveRegistrationReceipt(receiptFile, name || email, id);
+    if (certificatePhotoFile) photoUrl = await saveCertificatePhoto(certificatePhotoFile, name || email, id);
 
-    let certificatePhotoPath: string | null = null;
-    if (certificatePhotoFile) {
-      try {
-        certificatePhotoPath = await saveCertificatePhoto(
-          certificatePhotoFile,
-          name || email.split("@")[0] || "Estudiante",
-          id
-        );
-      } catch (e) {
-        const code = e instanceof Error ? e.message : "";
-        if (code === "INVALID_PHOTO_TYPE") {
-          return NextResponse.json(
-            { error: "Foto no válida. Usa JPG, PNG, WebP o PDF." },
-            { status: 400 }
-          );
-        }
-        if (code === "PHOTO_TOO_LARGE") {
-          return NextResponse.json(
-            { error: "La foto supera 5.5 MB." },
-            { status: 413 }
-          );
-        }
-        throw e;
-      }
-    }
-
-    // ── Migración de la sesión de prueba (si el alumno venía del modo prueba) ──
-    let resolvedUserId: string | null = null;
-    if (trialId && trialId !== id) {
-      const trialRow = await db.execute({
-        sql: "SELECT id FROM users WHERE id = ?",
-        args: [trialId],
+    const tx = await db.transaction("write");
+    let previousReceipt: string | null = null;
+    let previousPhoto: string | null = null;
+    let role = isAdmin ? "admin" : "student";
+    let status = "pendiente";
+    try {
+      const current = await tx.execute({ sql: "SELECT * FROM users WHERE id = ?", args: [id] });
+      const row = current.rows[0];
+      // Una aprobación simultánea nunca debe volver a dejar la cuenta pendiente.
+      role = isAdmin ? "admin" : String(row?.role || "student");
+      status = String(row?.status || "pendiente");
+      if (status === "prueba") status = "pendiente";
+      previousReceipt = row?.registration_receipt ? String(row.registration_receipt) : null;
+      previousPhoto = row?.certificate_photo ? String(row.certificate_photo) : null;
+      await tx.execute({
+        sql: `INSERT INTO users (id, name, email, image, role, status, phone, age, job_title, education_level, address, certificate_photo, registration_receipt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET name=excluded.name, email=excluded.email, image=excluded.image,
+          role=excluded.role, status=excluded.status, phone=excluded.phone, age=excluded.age,
+          job_title=excluded.job_title, education_level=excluded.education_level, address=excluded.address,
+          certificate_photo=COALESCE(excluded.certificate_photo, users.certificate_photo),
+          registration_receipt=COALESCE(excluded.registration_receipt, users.registration_receipt)`,
+        args: [id, name, email, identity.picture || "", role, status, phone, age, jobTitle, educationLevel, address, photoUrl, receiptUrl],
       });
-      if (trialRow.rows.length > 0) {
-        const existingByEmail = await db.execute({
-          sql: "SELECT id FROM users WHERE email = ?",
-          args: [email],
-        });
-        if (existingByEmail.rows.length > 0 && String(existingByEmail.rows[0].id) !== trialId) {
-          // El Gmail ya está registrado: fusionar el progreso en la cuenta existente
-          const targetId = String(existingByEmail.rows[0].id);
-          await db.execute({
-            sql: "UPDATE progress SET user_id = ? WHERE user_id = ?",
-            args: [targetId, trialId],
-          }).catch(() => {});
-          await db.execute({
-            sql: "UPDATE trial_feedback SET user_id = ? WHERE user_id = ?",
-            args: [targetId, trialId],
-          }).catch(() => {});
-          await db.execute({
-            sql: "DELETE FROM users WHERE id = ?",
-            args: [trialId],
-          });
-          resolvedUserId = targetId;
-        } else {
-          // Convierte la fila de prueba en la cuenta registrada (id = uid de Firebase)
-          await db.execute({
-            sql: "UPDATE progress SET user_id = ? WHERE user_id = ?",
+
+      if (trialId && trialId !== id) {
+        const trial = await tx.execute({ sql: "SELECT trial_exam_done FROM users WHERE id = ? AND status = 'prueba'", args: [trialId] });
+        if (trial.rows.length) {
+          // Fusionar temas coincidentes en lugar de descartar el avance por una clave duplicada.
+          await tx.execute({
+            sql: `INSERT INTO progress (user_id, topic_order, score, attempts, passed, completed_at, blocked)
+              SELECT ?, topic_order, score, attempts, passed, completed_at, blocked FROM progress WHERE user_id = ?
+              ON CONFLICT(user_id, topic_order) DO UPDATE SET
+              score=MAX(progress.score, excluded.score), attempts=MAX(progress.attempts, excluded.attempts),
+              passed=MAX(progress.passed, excluded.passed), completed_at=COALESCE(progress.completed_at, excluded.completed_at),
+              blocked=CASE WHEN MAX(progress.passed, excluded.passed)=1 THEN 0 ELSE MAX(progress.blocked, excluded.blocked) END`,
             args: [id, trialId],
-          }).catch(() => {});
-          await db.execute({
-            sql: "UPDATE trial_feedback SET user_id = ? WHERE user_id = ?",
-            args: [id, trialId],
-          }).catch(() => {});
-          await db.execute({
-            sql: `UPDATE users SET id = ?, email = ?, name = ?, image = ?, phone = ?, age = ?, job_title = ?, education_level = ?, address = ?, status = 'pendiente', certificate_photo = COALESCE(?, certificate_photo), registration_receipt = COALESCE(?, registration_receipt) WHERE id = ?`,
-            args: [
-              id,
-              email,
-              name || "",
-              image || "",
-              phone || "",
-              age || "",
-              jobTitle || "",
-              educationLevel || "",
-              address || "",
-              certificatePhotoPath,
-              registrationReceiptPath,
-              trialId,
-            ],
           });
-          resolvedUserId = id;
+          await tx.execute({ sql: "UPDATE users SET trial_exam_done = MAX(COALESCE(trial_exam_done,0), ?) WHERE id = ?", args: [Number(trial.rows[0].trial_exam_done || 0), id] });
+          await tx.execute({ sql: `INSERT INTO trial_feedback (user_id, options, created_at)
+            SELECT ?, options, created_at FROM trial_feedback WHERE user_id = ?
+            ON CONFLICT(user_id) DO NOTHING`, args: [id, trialId] });
+          await tx.execute({ sql: "DELETE FROM progress WHERE user_id = ?", args: [trialId] });
+          await tx.execute({ sql: "DELETE FROM trial_feedback WHERE user_id = ?", args: [trialId] });
+          await tx.execute({ sql: "DELETE FROM users WHERE id = ? AND status = 'prueba'", args: [trialId] });
         }
       }
-    }
 
-    const existingUser = await db.execute({
-      sql: "SELECT * FROM users WHERE email = ? OR id = ?",
-      args: [email, resolvedUserId ?? id],
-    });
-
-    const wasExisting = existingUser.rows.length > 0;
-    const existingStatus = wasExisting ? String(existingUser.rows[0].status ?? "") : "";
-    const isTrialUser = existingStatus === "prueba";
-    if (wasExisting) {
-      resolvedUserId = String(existingUser.rows[0].id);
-    }
-
-    const rawPrevReceipt =
-      wasExisting && existingUser.rows[0]
-        ? (existingUser.rows[0] as Record<string, unknown>).registration_receipt
-        : null;
-    const previousReceiptPath =
-      typeof rawPrevReceipt === "string" && rawPrevReceipt.startsWith("public/comprobantes/")
-        ? rawPrevReceipt
-        : null;
-
-    if (existingUser.rows.length === 0) {
-      const role = isAdmin ? "admin" : "student";
-      const receipt = registrationReceiptPath ?? null;
-      const photo = certificatePhotoPath ?? null;
-      try {
-        await db.execute({
-          sql: "INSERT INTO users (id, name, email, image, role, phone, age, job_title, education_level, address, certificate_photo, status, registration_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          args: [id, name || "", email, image || "", role, phone || "", age || "", jobTitle || "", educationLevel || "", address || "", photo, "pendiente", receipt],
-        });
-      } catch (e) {
-        console.error("Fallo insert con todos los campos", e);
-        // Fallback safely if schema is not updated immediately
-        await db.execute({
-          sql: "INSERT INTO users (id, name, email, image, role) VALUES (?, ?, ?, ?, ?)",
-          args: [id, name || "", email, image || "", role],
-        });
-      }
-      if (receipt) {
-        await db.execute({
-          sql: "UPDATE users SET registration_receipt = ? WHERE id = ?",
-          args: [receipt, id],
-        }).catch(() => {});
-      }
-    } else {
-      if (isTrialUser && !isAdmin) {
-        const receipt = registrationReceiptPath ?? null;
-        await db.execute({
-          sql: `UPDATE users SET name = ?, image = ?, phone = ?, age = ?, job_title = ?, education_level = ?, address = ?,
-                certificate_photo = COALESCE(?, certificate_photo), status = 'pendiente',
-                registration_receipt = COALESCE(?, registration_receipt) WHERE email = ?`,
-          args: [
-            name || "",
-            image || "",
-            phone || "",
-            age || "",
-            jobTitle || "",
-            educationLevel || "",
-            address || "",
-            certificatePhotoPath,
-            receipt,
-            email,
-          ],
-        });
-      } else {
-        if (phone || age || jobTitle || educationLevel || address) {
-          await db.execute({
-            sql: "UPDATE users SET phone = ?, age = ?, job_title = ?, education_level = ?, address = ? WHERE email = ?",
-            args: [phone || "", age || "", jobTitle || "", educationLevel || "", address || "", email],
-          }).catch(() => {});
-        }
-        if (registrationReceiptPath) {
-          await deletePublicComprobanteIfExists(previousReceiptPath);
-          await db.execute({
-            sql: "UPDATE users SET registration_receipt = ? WHERE email = ?",
-            args: [registrationReceiptPath, email],
-          }).catch(() => {});
-        }
-        if (certificatePhotoPath) {
-          await db.execute({
-            sql: "UPDATE users SET certificate_photo = ? WHERE email = ?",
-            args: [certificatePhotoPath, email],
-          }).catch(() => {});
+      if (!isAdmin && status !== "activo") {
+        const payments = await tx.execute({ sql: "SELECT id, status FROM payments WHERE user_id = ? AND cuota = 1", args: [id] });
+        if (!payments.rows.length) {
+          await tx.execute({ sql: "INSERT INTO payments (user_id, cuota, monto, status, payment_receipt) VALUES (?, 1, ?, 'pendiente', ?)", args: [id, PRICE_TOTAL, receiptUrl] });
+        } else if (!payments.rows.some((payment) => payment.status === "aprobado")) {
+          await tx.execute({ sql: "UPDATE payments SET monto = ?, status = 'pendiente', payment_receipt = ?, created_at = CURRENT_TIMESTAMP WHERE user_id = ? AND cuota = 1", args: [PRICE_TOTAL, receiptUrl, id] });
         }
       }
-      if (isAdmin && existingUser.rows[0].role !== "admin") {
-        await db.execute({
-          sql: "UPDATE users SET role = 'admin' WHERE email = ?",
-          args: [email],
-        });
-      }
+      await tx.commit();
+      committed = true;
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    } finally {
+      tx.close();
     }
 
-    if (!isAdmin && enrollmentMonths === 3) {
-      await insertEnrollmentPendingPayments(resolvedUserId ?? id, 3);
-    }
-
-    return NextResponse.json({ success: true });
+    // Eliminar archivos anteriores solamente después de guardar los nuevos datos.
+    if (receiptUrl && previousReceipt !== receiptUrl) await deletePublicComprobanteIfExists(previousReceipt);
+    if (photoUrl && previousPhoto !== photoUrl) await deletePublicComprobanteIfExists(previousPhoto);
+    return NextResponse.json({ success: true, role, status });
   } catch (error) {
+    if (!committed) {
+      await Promise.all([deletePublicComprobanteIfExists(receiptUrl), deletePublicComprobanteIfExists(photoUrl)]);
+    }
     console.error("Sync User Error:", error);
-    return NextResponse.json({ error: "Failed to sync user" }, { status: 500 });
+    return NextResponse.json({ error: "No se pudo guardar tu inscripción. Revisa tu conexión e inténtalo de nuevo." }, { status: 500 });
   }
 }

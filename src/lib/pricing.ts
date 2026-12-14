@@ -1,1 +1,1 @@
-export const PRICE_TOTAL = 300;
+export const PRICE_TOTAL = 350;

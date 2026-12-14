@@ -284,42 +284,42 @@ export default function CoursesPage() {
         </header>
 
         {trialMode && (
-          <div style={{
-            background: canEnroll ? "rgba(34,197,94,0.08)" : "rgba(245,158,11,0.06)",
-            border: `1px solid ${canEnroll ? "rgba(34,197,94,0.25)" : "rgba(245,158,11,0.25)"}`,
-            borderRadius: 16,
-            padding: "1.25rem 1.5rem",
-            marginBottom: 24,
-            display: "flex",
-            alignItems: "center",
-            gap: 16,
-            flexWrap: "wrap",
-          }}>
-            <div style={{
-              width: 44, height: 44, borderRadius: "50%",
-              background: canEnroll ? "rgba(34,197,94,0.15)" : "rgba(245,158,11,0.15)",
-              display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
-            }}>
-              <Sparkles size={22} color={canEnroll ? "#4ade80" : "#f59e0b"} />
+          <section
+            aria-labelledby="trial-notice-title"
+            className="mb-8 overflow-hidden rounded-2xl border-2 border-amber-400 bg-gradient-to-br from-amber-950 via-orange-950 to-slate-900 p-5 shadow-xl shadow-amber-500/15 sm:p-7"
+          >
+            <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex items-start gap-4">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-400 text-slate-950 sm:h-14 sm:w-14">
+                  <Sparkles size={28} />
+                </div>
+                <div>
+                  <p className="mb-2 text-xs font-bold uppercase tracking-widest text-amber-300">Tema 1 gratis</p>
+                  <h2 id="trial-notice-title" className="text-xl font-extrabold leading-tight text-white sm:text-2xl">
+                    {canEnroll ? "¡Prueba completada!" : "Estás en modo prueba — solo el Tema 1"}
+                  </h2>
+                  <p className="mt-3 text-base leading-relaxed text-amber-50 sm:text-lg">
+                    {canEnroll ? "Continúa aprendiendo: inscríbete al curso completo con un pago único." : "Inscríbete ahora al curso completo con un pago único."}
+                  </p>
+                  {!canEnroll && (
+                    <p className="mt-2 text-sm leading-relaxed text-amber-100 sm:text-base">
+                      También puedes ver el video y rendir el examen del Tema 1 <strong className="text-white">gratis</strong> antes de inscribirte.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-col items-center gap-3 rounded-xl border border-amber-400/30 bg-black/20 p-5 lg:min-w-60">
+                <p className="text-sm font-semibold text-amber-200">Curso completo · Pago único</p>
+                <p className="text-4xl font-black tracking-tight text-white">{PRICE_TOTAL} <span className="text-2xl">Bs</span></p>
+                <Link
+                  href="/register"
+                  className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-amber-400 px-6 py-3 text-base font-extrabold text-slate-950 shadow-lg transition-colors hover:bg-amber-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300"
+                >
+                  Inscribirme ahora
+                </Link>
+              </div>
             </div>
-            <div style={{ flex: 1, minWidth: 200 }}>
-              <p style={{ fontWeight: 700, color: "#f1f5f9", marginBottom: 4 }}>
-                {canEnroll ? "¡Prueba completada!" : "Estás en modo prueba — solo el Tema 1"}
-              </p>
-              <p style={{ fontSize: 14, color: "#94a3b8", lineHeight: 1.6 }}>
-                {canEnroll
-                  ? `Ya puedes inscribirte con el pago único del curso completo (${PRICE_TOTAL} Bs).`
-                  : "Inscríbete ahora con el pago único del curso completo (300 Bs). También puedes ver el video y rendir el examen del Tema 1 gratis antes de inscribirte."}
-              </p>
-            </div>
-            <Link
-              href="/register"
-              className="btn btn-primary"
-              style={{ flexShrink: 0 }}
-            >
-              Inscribirme y pagar
-            </Link>
-          </div>
+          </section>
         )}
 
         {/* Payment status */}

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { FreeTrialButton } from "@/app/components/FreeTrialButton";
 import { ArrowLeft, Globe, FileCheck, FileText, ClipboardCheck } from "lucide-react";
 
 export default function EnLineaPage() {
@@ -55,6 +56,7 @@ export default function EnLineaPage() {
                   Accede a una prueba gratuita del contenido para que conozcas la plataforma y
                   el material del curso sin compromiso.
                 </p>
+                <FreeTrialButton />
               </div>
             </div>
           </div>
@@ -91,7 +93,7 @@ export default function EnLineaPage() {
         {/* CTA */}
         <div className="bg-white/4 backdrop-blur-xl border border-white/8 rounded-2xl p-8 text-center">
           <p className="text-slate-300 text-xl mb-6">
-            ¿Listo para empezar? Regístrate y comienza tu prueba gratis ahora.
+            ¿Listo para continuar? Inscríbete y accede al curso completo.
           </p>
           <Link
             href="/register"

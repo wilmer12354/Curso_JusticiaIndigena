@@ -27,7 +27,6 @@ import { AuthButtons } from "./components/AuthButtons";
 import {
   getAuthCache,
   setAuthCache,
-  getTrialSession,
   getPasswordSession,
 } from "@/lib/auth-cache";
 import anime from "animejs";
@@ -88,11 +87,7 @@ export default function LandingPage() {
           }
           return;
         }
-        const trial = getTrialSession();
-        if (trial && trial.id) {
-          router.push("/courses");
-          return;
-        }
+        // La prueba se conserva, pero permite volver al inicio sin redirigir a cursos.
         setLoading(false);
       }
     });
@@ -184,89 +179,65 @@ export default function LandingPage() {
 
         {/* ── CABECERA: Logo + Título + Login ── */}
         <header className="relative z-20 w-full">
-          {/* Barra de navegación — pill flotante centrada */}
-          <div className="flex justify-between items-center px-6 md:px-10 pt-5 pb-2 animate-fade-in" style={{ animationDelay: '0.1s' }}>
-
-            {/* Logo + nombre */}
-            <div className="flex items-center gap-2.5">
-
-              <div className="flex flex-col leading-none">
-
-                <h2>
-
-                  <span className="text-base text-slate-400 tracking-widest uppercase font-medium">PLATAFORMA VIRTUAL</span>
-                </h2>
-              </div>
-            </div>
-
-            {/* Auth pill — compacta y refinada */}
-            <div
-
-            >
-              {/* Sobreescribimos estilos del componente hijo via CSS cascade */}
-              <style>{`
-                .auth-pill-wrap button,
-                .auth-pill-wrap a {
-                  font-size: 0.75rem !important;
-                  padding: 0.3rem 0.85rem !important;
-                  height: auto !important;
-                  min-height: 0 !important;
-                  border-radius: 9999px !important;
-                  line-height: 1.4 !important;
-                }
-              `}</style>
-              <div className="">
-                <AuthButtons />
-              </div>
+          <div className="mx-auto flex w-full max-w-7xl flex-col items-center gap-4 px-4 pt-5 sm:px-6 lg:flex-row lg:justify-between lg:gap-8 lg:px-8">
+            <p className="shrink-0 text-sm font-medium uppercase tracking-widest text-slate-400">
+              Plataforma virtual
+            </p>
+            <div className="w-full min-w-0 max-w-3xl">
+              <AuthButtons layout="header" />
             </div>
           </div>
 
           {/* Título hero centrado */}
-          <div className="text-center px-6 pt-16 pb-10 animate-fade-in" style={{ animationDelay: '0.5s' }}>
+          <div className="px-4 pb-10 pt-8 text-center sm:px-6 sm:pt-10">
             {/* Badge */}
-            <div className="flex items-center justify-center gap-3 -mt-[2rem] md:-mt-[4rem] lg:-mt-[6rem]">
+            <div className="mx-auto flex max-w-3xl flex-col items-center gap-3 sm:flex-row sm:justify-center sm:gap-5">
               <img
                 src="/logo-cepabol.png"
                 alt="Logo CEPABOL"
-                className="w-16 h-16 md:w-20 md:h-20 object-contain rounded-full bg-white/10 p-1 backdrop-blur-sm"
+                className="h-16 w-16 shrink-0 rounded-full bg-white/10 p-1 object-contain backdrop-blur-sm sm:h-20 sm:w-20"
               />
 
-              <div className="flex flex-col">
+              <div className="flex min-w-0 flex-col gap-1 text-center sm:text-left">
                 <a
                   href="https://cepabol.noticias.bo"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-3xl md:text-4xl font-bold tracking-tight text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+                  className="cursor-pointer text-3xl font-bold tracking-tight text-white transition-colors hover:text-orange-200 sm:text-4xl"
                 >
                   CEPABOL
                 </a>
 
-                <span className="text-xs md:text-xl text-slate-100">
+                <span className="text-sm text-slate-200 sm:text-base md:text-lg">
                   NIT: 2448391013
                 </span>
 
-                <span className="text-xs md:text-xl text-slate-100">
+                <span className="text-sm text-slate-200 sm:text-base md:text-lg">
                   Matrícula de Comercio: 00413355
                 </span>
               </div>
             </div>
 
-            <div className="relative max-w-4xl mx-auto">
-              <div className="fixed top-24 md:top-36 right-5 z-50 flex flex-col items-end gap-2">
-                <span className="hidden md:inline text-2xl text-amber-300 font-medium whitespace-nowrap bg-background/80 backdrop-blur-sm px-3 py-1.5 rounded-lg  shadow-lg">
-                  ¿Tienes problemas con la conectividad de internet? 👇
-                </span>
-                <button
-                  onClick={() => setShowHelp(true)}
-                  className="relative w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-red-500 shadow-lg shadow-orange-500/40 hover:scale-110 hover:shadow-xl hover:shadow-orange-500/50 active:scale-95 transition-all duration-300 flex items-center justify-center"
-                >
-                  <WifiOff className="w-8 h-8 text-white drop-shadow-sm" />
-
-                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-red-500 animate-ping" />
-                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-red-500" />
-                </button>
-              </div>
-              <h1 className="text-3xl md:text-5xl font-bold leading-[1.1] tracking-tight mb-1 p-4 md:p-7 mt-[4rem] md:mt-[8rem] lg:mt-[11rem]">
+            <div className="mx-auto mt-7 flex max-w-4xl flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowHelp(true)}
+                className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl border border-orange-400/30 bg-orange-500/10 px-4 py-2.5 text-sm font-semibold text-orange-200 transition-colors hover:bg-orange-500/20"
+              >
+                <WifiOff className="h-5 w-5 shrink-0" />
+                ¿Problemas de conexión?
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHelp2(true)}
+                className="inline-flex min-h-11 max-w-full items-center justify-center gap-2 rounded-xl border border-orange-400/30 bg-orange-500/10 px-4 py-2.5 text-sm font-semibold text-orange-200 transition-colors hover:bg-orange-500/20"
+              >
+                <Gift className="h-5 w-5 shrink-0" />
+                ¿Qué obtienes de regalo?
+              </button>
+            </div>
+            <div className="relative mx-auto mt-8 max-w-4xl sm:mt-10">
+              <h1 className="mb-4 px-1 text-3xl font-bold leading-tight tracking-tight sm:text-4xl md:text-5xl">
                 <span className="text-white">Escuela de Jueces Naturales</span>
                 <br />
                 <span className="text-white">Curso: Justicia Indígena</span>
@@ -275,23 +246,6 @@ export default function LandingPage() {
                   Originaria Campesina
                 </span>
               </h1>
-            </div>
-            <div className="relative max-w-4xl">
-              <div className="fixed top-24 md:top-36 left-5 z-50 flex flex-col items-start gap-2">
-                <span className="hidden md:inline text-2xl text-amber-300 font-medium whitespace-nowrap bg-background/80 backdrop-blur-sm px-3 py-1.5 rounded-lg shadow-lg">
-                  👇¿Lo que obtienes de regalo?
-                </span>
-                <button
-                  onClick={() => setShowHelp2(true)}
-                  className="relative w-16 h-16 rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-red-500 shadow-lg shadow-orange-500/40 hover:scale-110 hover:shadow-xl hover:shadow-orange-500/50 active:scale-95 transition-all duration-300 flex items-center justify-center"
-                >
-                  <Gift className="w-8 h-8 text-white drop-shadow-sm" />
-
-                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-red-500 animate-ping" />
-                  <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-red-500" />
-                </button>
-              </div>
-
             </div>
             <p className="text-lime-50 text-xl md:text-2xl max-w-2xl mx-auto leading-relaxed px-2 font-semibold text-center">
               <span className="font-bold text-yellow-300 drop-shadow-lg">CONTACTOS:</span>{" "}
@@ -502,22 +456,22 @@ export default function LandingPage() {
         </div>
 
         {/* Bloque de CTA / inscripción */}
-        <div className="max-w-6xl mx-auto">
-          <div className="relative overflow-hidden rounded-3xl border border-primary/20 bg-gradient-to-br from-primary/10 via-background/80 to-accent/5 backdrop-blur-xl p-10 md:p-14 text-center">
+        <div id="inscripcion" className="mx-auto w-full min-w-0 max-w-6xl">
+          <div className="relative overflow-hidden rounded-3xl border border-primary/20 bg-gradient-to-br from-primary/10 via-background/80 to-accent/5 p-5 text-center backdrop-blur-xl sm:p-8 lg:p-10">
             {/* Decoración interior */}
             <div className="absolute -top-20 -right-20 w-60 h-60 bg-primary/15 rounded-full blur-[80px] pointer-events-none" />
             <div className="absolute -bottom-20 -left-20 w-60 h-60 bg-accent/10 rounded-full blur-[80px] pointer-events-none" />
 
-            <div className="relative grid lg:grid-cols-[0.8fr_1.5fr] gap-16 items-center">
+            <div className="relative grid min-w-0 grid-cols-1 items-center gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:gap-12">
 
               {/* IZQUIERDA */}
-              <div>
+              <div className="min-w-0">
                 <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary/15 border border-primary/25 text-primary text-sm font-medium mb-6">
                   <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                   Inscripciones abiertas
                 </div>
 
-                <h2 className="text-3xl md:text-5xl font-bold text-white mb-4 leading-tight">
+                <h2 className="mb-4 text-3xl font-bold leading-tight text-white sm:text-4xl">
                   Comienza tu aprendizaje hoy
                 </h2>
 
@@ -526,12 +480,12 @@ export default function LandingPage() {
                 </p>
 
                 {/* BOTONES */}
-                <div className="flex justify-center lg:justify-start">
-                  <AuthButtons />
+                <div className="mx-auto w-full max-w-xl">
+                  <AuthButtons layout="grid" />
                 </div>
 
                 {/* GARANTÍAS */}
-                <div className="flex flex-wrap gap-6 mt-8 text-sm text-slate-500">
+                <div className="mt-6 flex flex-wrap justify-center gap-x-5 gap-y-2 text-sm text-slate-500">
                   {[
                     "✓ Acceso inmediato",
                     "✓ Certificado digital",
@@ -547,54 +501,25 @@ export default function LandingPage() {
               </div>
 
               {/* DERECHA - VIDEO */}
-              {/* DERECHA - VIDEO */}
-              <div className="relative flex flex-col items-center w-full">
-
-                {/* TÍTULO */}
-                <div className="mb-6 text-center">
-                  <h3 className="text-2xl md:text-3xl font-bold text-white">
+              <div className="relative isolate mx-auto flex w-full min-w-0 max-w-2xl flex-col items-center">
+                <div className="mb-5 w-full text-center">
+                  <h3 className="text-2xl font-bold leading-tight text-white sm:text-3xl">
                     ¿Cómo me puedo inscribir?
                   </h3>
-
-                  <p className="text-slate-400 mt-2 text-base">
-                    Observa el siguiente video para conocer el proceso de inscripción y los requisitos necesarios para acceder al curso. Es rápido, fácil y seguro. ¡Te esperamos dentro!
+                  <p className="mx-auto mt-3 text-base leading-relaxed text-slate-400">
+                    Conoce el proceso de inscripción y los requisitos para acceder al curso en este video.
                   </p>
                 </div>
-
-                {/* Glow */}
-                <div className="absolute -inset-10 bg-gradient-to-r from-orange-500/20 via-amber-400/10 to-yellow-300/20 blur-3xl rounded-full" />
-
-                <div
-                  className="
-      relative
-
-      w-full
-      lg:w-[625px]
-
-      overflow-hidden
-
-      rounded-[40px]
-
-      border border-white/10
-
-      bg-white/5
-      backdrop-blur-2xl
-
-      shadow-[0_25px_120px_rgba(249,115,22,0.30)]
-    "
-                >
-                  {/* Overlay glow */}
-                  <div className="absolute inset-0 bg-gradient-to-br from-orange-500/10 via-transparent to-yellow-400/10 pointer-events-none z-10" />
-
-                  {/* VIDEO */}
-                  <div className="aspect-video">
-                    <iframe
-                      className="w-full h-full"
-                      src="https://www.youtube.com/embed/f4cpkTbtHjo"
-                      title="Presentación del curso"
-                      allowFullScreen
-                    />
-                  </div>
+                <div className="pointer-events-none absolute inset-x-4 bottom-0 -z-10 h-3/4 rounded-full bg-orange-500/15 blur-3xl" />
+                <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-orange-500/25 bg-black shadow-xl shadow-orange-500/10">
+                  <iframe
+                    className="absolute inset-0 h-full w-full border-0"
+                    src="https://www.youtube.com/embed/f4cpkTbtHjo"
+                    title="Cómo inscribirte al curso"
+                    loading="lazy"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
                 </div>
               </div>
             </div>
